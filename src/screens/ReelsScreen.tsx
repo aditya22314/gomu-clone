@@ -165,7 +165,7 @@ function ReelCard({ reel, active, height, onRemove, onNext }: { reel: Reel; acti
   const [playing, setPlaying] = useState(false);
   const [lineIdx, setLineIdx] = useState(-1);
   const [tapped, setTapped] = useState<Tapped | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string | false>(false);
   const show = showById(reel.show);
   const { lines, status } = useCaptionLines(reel.videoId, reel.lines, active);
   const openOnYouTube = () => {
@@ -206,7 +206,7 @@ function ReelCard({ reel, active, height, onRemove, onNext }: { reel: Reel; acti
       return (
         <View style={[styles.webPlayer, { height: playerH }]}>
           <Text style={styles.failTitle}>This clip can't play here</Text>
-          <Text style={styles.webPlayerText}>The channel may limit it to YouTube or to some countries.</Text>
+          <Text style={styles.webPlayerText}>The channel may limit it to YouTube or to some countries. ({failed})</Text>
           <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}>
             <Pressable style={styles.failBtn} onPress={openOnYouTube}>
               <Text style={styles.failBtnText}>Open on YouTube</Text>
@@ -228,7 +228,7 @@ function ReelCard({ reel, active, height, onRemove, onNext }: { reel: Reel; acti
           width={playerW}
           videoId={reel.videoId}
           play={playing && !tapped}
-          onError={() => setFailed(true)}
+          onError={(e: string) => setFailed(String(e || 'unknown'))}
           onChangeState={(s: string) => {
             if (s === 'playing') setPlaying(true);
             if (s === 'paused') setPlaying(false);
@@ -239,7 +239,6 @@ function ReelCard({ reel, active, height, onRemove, onNext }: { reel: Reel; acti
             start: reel.start,
             end: reel.end,
             rel: false,
-            modestbranding: true,
           }}
         />
       </View>

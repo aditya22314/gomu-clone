@@ -1,0 +1,69 @@
+name: Android APK
+
+# Builds a standalone, installable APK (JS bundled in, no dev server needed)
+# and attaches it to the "android-preview" GitHub release so it can be
+# downloaded straight onto a phone and sideloaded.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, "claude/**"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-apk
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Generate native Android project
+        run: npx expo prebuild --platform android --no-install
+        env:
+          CI: 1
+
+      - name: Build release APK
+        id: gradle
+        working-directory: android
+        run: |
+          set -o pipefail
+          ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,armeabi-v7a 2>&1 | tee ../build.log
+
+      - name: Collect outputs
+        if: always()
+        run: |
+          mkdir -p out
+          if [ -f build.log ]; then tail -c 60000 build.log > out/build-tail.log; else echo "no log" > out/build-tail.log; fi
+          if [ -f android/app/build/outputs/apk/release/app-release.apk ]; then
+            cp android/app/build/outputs/apk/release/app-release.apk out/Mimi.apk
+          fi
+          ls -la out
+
+      - name: Publish to android-preview release
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view android-preview >/dev/null 2>&1 || \
+            gh release create android-preview --prerelease --title "Android preview APK" \
+              --notes "Sideload build of Mimi." --target "$GITHUB_SHA"
+          gh release upload android-preview out/* --clobber
+          gh release edit android-preview --notes "Sideload build of Mimi from ${GITHUB_REF_NAME} @ ${GITHUB_SHA::7} (build: ${{ steps.gradle.outcome }}). Download Mimi.apk on your Android phone and open it to install."

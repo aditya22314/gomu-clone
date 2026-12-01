@@ -1,3 +1,4 @@
+import { useIsFocused } from '@react-navigation/native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
@@ -44,6 +45,8 @@ const CAPTION_HINT: Record<CaptionStatus, string> = {
   none: 'This video has no Japanese subtitles to tap. Listen closely and look up what you hear.',
   error: "Couldn't load subtitles right now. Japanese captions show in the player when YouTube has them.",
 };
+
+const REEL_VIEWABILITY = { itemVisiblePercentThreshold: 60 };
 
 function lineText(l: ReelLine) {
   return l.tokens.map((t) => t.s).join('');
@@ -201,6 +204,10 @@ function ReelCard({ reel, active, height, onRemove, onNext }: { reel: Reel; acti
   const playerView = () => {
     if (Platform.OS === 'web') {
       return <Thumb videoId={reel.videoId} show={show} title={reel.title} height={playerH} onPress={openOnYouTube} />;
+    }
+    // FlatList keeps nearby cards mounted. Remove their WebViews so offscreen audio stops.
+    if (!active) {
+      return <View style={[styles.playerWrap, { height: playerH, width: playerW }]} />;
     }
     if (failed) {
       return (
@@ -374,6 +381,7 @@ function AddVideo({ onDone }: { onDone: () => void }) {
 
 export default function ReelsScreen() {
   const { state, removeReel } = useStore();
+  const focused = useIsFocused();
   const [height, setHeight] = useState(0);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
@@ -391,24 +399,24 @@ export default function ReelsScreen() {
     [state.userReels, filter],
   );
 
-  useEffect(() => setActiveId((cur) => (cur && reels.some((r) => r.id === cur) ? cur : (reels[0]?.id ?? null))), [reels]);
-
-  const onViewable = useRef(({ viewableItems }: { viewableItems: ViewToken[] }) => {
+  const onViewable = useCallback(({ viewableItems }: { viewableItems: ViewToken[] }) => {
     const first = viewableItems.find((v) => v.isViewable);
-    if (first) setActiveId((first.item as Reel).id);
-  }).current;
+    setActiveId(first ? (first.item as Reel).id : null);
+  }, []);
+
+  const playableId = focused ? activeId : null;
 
   const renderItem = useCallback(
     ({ item, index }: { item: Reel & { mine?: boolean }; index: number }) => (
       <ReelCard
         reel={item}
-        active={item.id === activeId}
+        active={item.id === playableId}
         height={height}
         onRemove={item.mine ? () => removeReel(item.videoId) : undefined}
         onNext={index < reels.length - 1 ? () => list.current?.scrollToIndex({ index: index + 1, animated: true }) : undefined}
       />
     ),
-    [activeId, height, reels.length],
+    [height, playableId, reels.length, removeReel],
   );
 
   return (
@@ -425,7 +433,11 @@ export default function ReelsScreen() {
           {[{ id: 'all', name: 'All' }, ...SHOWS, ...(state.userReels.length ? [{ id: 'mine', name: 'My videos' }] : [])].map((s) => (
             <Pressable
               key={s.id}
-              onPress={() => setFilter(s.id)}
+              onPress={() => {
+                if (filter === s.id) return;
+                setActiveId(null);
+                setFilter(s.id);
+              }}
               style={[styles.chip, filter === s.id ? styles.chipOn : null]}
               accessibilityRole="button"
               accessibilityState={{ selected: filter === s.id }}
@@ -448,9 +460,9 @@ export default function ReelsScreen() {
               decelerationRate="fast"
               showsVerticalScrollIndicator={false}
               onViewableItemsChanged={onViewable}
-              viewabilityConfig={{ itemVisiblePercentThreshold: 60 }}
+              viewabilityConfig={REEL_VIEWABILITY}
               getItemLayout={(_, i) => ({ length: height, offset: height * i, index: i })}
-              extraData={activeId}
+              extraData={playableId}
               keyboardShouldPersistTaps="handled"
             />
           )}

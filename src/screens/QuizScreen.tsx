@@ -1,5 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useMemo, useState } from 'react';
+import { useIsFocused } from '@react-navigation/native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ALL_ENTRIES, Entry, hasKanji, joinTokens, Level, LEVELS, lookup } from '../data/dictionary';
@@ -7,6 +8,7 @@ import { success, warning } from '../lib/haptics';
 import { speakJapanese } from '../lib/speech';
 import { useStore } from '../lib/store';
 import { C, LEVEL_COLOR } from '../lib/theme';
+import { useAppIsActive } from '../lib/useAppIsActive';
 
 type QType = 'meaning' | 'reading' | 'listen' | 'context';
 type Question = { entry: Entry; type: QType; choices: string[]; answer: string; sentence?: { jp: string; en: string } };
@@ -49,7 +51,10 @@ function buildQuestion(entry: Entry, ctx?: Context): Question {
 
 function QuizRun({ entries, title, onFinish }: { entries: Entry[]; title: string; onFinish: (score: number) => void }) {
   const { review, state } = useStore();
-  const questions = useMemo(
+  const focused = useIsFocused();
+  const appIsActive = useAppIsActive();
+  const canPlayAudio = focused && appIsActive;
+  const [questions] = useState(
     () =>
       shuffle(entries)
         .slice(0, 10)
@@ -57,8 +62,21 @@ function QuizRun({ entries, title, onFinish }: { entries: Entry[]; title: string
           const c = state.cards[e.surface];
           return buildQuestion(e, c ? { jp: c.lineJp, en: c.lineEn } : undefined);
         }),
-    [entries],
   );
+  const cancelSpeech = useRef<(() => void) | undefined>(undefined);
+  const stopAudio = useCallback(() => {
+    cancelSpeech.current?.();
+    cancelSpeech.current = undefined;
+  }, []);
+  useEffect(() => {
+    if (canPlayAudio) return stopAudio;
+  }, [canPlayAudio, stopAudio]);
+
+  const playWord = (word: string) => {
+    if (!canPlayAudio) return;
+    stopAudio();
+    cancelSpeech.current = speakJapanese(word);
+  };
   const [i, setI] = useState(0);
   const [picked, setPicked] = useState<string | null>(null);
   const [correct, setCorrect] = useState(0);
@@ -67,7 +85,7 @@ function QuizRun({ entries, title, onFinish }: { entries: Entry[]; title: string
   const q = questions[i];
 
   if (!q) {
-    const score = Math.round((correct / questions.length) * 100);
+    const score = questions.length ? Math.round((correct / questions.length) * 100) : 0;
     return (
       <ScrollView contentContainerStyle={[styles.center, { flexGrow: 1 }]}>
         <Text style={{ fontSize: 56 }}>{score >= 80 ? '🏅' : score >= 50 ? '👍' : '💪'}</Text>
@@ -104,7 +122,7 @@ function QuizRun({ entries, title, onFinish }: { entries: Entry[]; title: string
       setCombo(0);
       setMissed((m) => [...m, q.entry]);
     }
-    if (q.type === 'context' || q.type === 'listen') void speakJapanese(q.entry.surface);
+    if (q.type === 'context' || q.type === 'listen') playWord(q.entry.surface);
     if (state.cards[q.entry.surface]) review(q.entry.surface, ok ? 'good' : 'again');
   };
 
@@ -127,7 +145,7 @@ function QuizRun({ entries, title, onFinish }: { entries: Entry[]; title: string
       <Text style={styles.prompt}>{prompt}</Text>
       <View style={styles.qCard}>
         {q.type === 'listen' ? (
-          <Pressable onPress={() => speakJapanese(q.entry.surface)} style={styles.listenBtn} accessibilityLabel="Play the word">
+          <Pressable onPress={() => playWord(q.entry.surface)} style={styles.listenBtn} accessibilityRole="button" accessibilityLabel="Play the word">
             <View style={styles.listenCircle}><Ionicons name="volume-high" size={36} color={C.accent} /></View>
             <Text style={[styles.sub, { marginTop: 8 }]}>Tap to play</Text>
           </Pressable>
@@ -158,6 +176,7 @@ function QuizRun({ entries, title, onFinish }: { entries: Entry[]; title: string
           <Pressable
             style={styles.primary}
             onPress={() => {
+              stopAudio();
               setPicked(null);
               setI(i + 1);
             }}
@@ -174,7 +193,10 @@ export default function QuizScreen() {
   const { state, recordLevelQuiz, updateProfile } = useStore();
   const [run, setRun] = useState<{ entries: Entry[]; title: string; level?: Level } | null>(null);
   const [lastResult, setLastResult] = useState<{ level: Level; score: number } | null>(null);
-  const saved = Object.keys(state.cards).map((w) => lookup(w)).filter(Boolean) as Entry[];
+  const saved = Object.values(state.cards).flatMap((card) => {
+    const entry = card.entry ?? lookup(card.word);
+    return entry ? [entry] : [];
+  });
 
   if (run) {
     return (
@@ -210,7 +232,7 @@ export default function QuizScreen() {
             disabled={saved.length < 1}
             onPress={() => setRun({ entries: saved, title: 'Saved words' })}
           >
-            <Text style={styles.primaryText}>{saved.length ? `Start · ${Math.min(10, saved.length)} questions` : 'Save some words first'}</Text>
+            <Text style={styles.primaryText}>{saved.length ? `Start · ${Math.min(10, saved.length)} ${saved.length === 1 ? 'question' : 'questions'}` : 'Save some words first'}</Text>
           </Pressable>
         </View>
 
@@ -225,7 +247,7 @@ export default function QuizScreen() {
         )}
 
         <Text style={[styles.h3, { marginTop: 12 }]}>Level quizzes</Text>
-        <Text style={styles.sub}>Score 80% or more to show you're ready for the next level.</Text>
+        <Text style={styles.sub}>Score 80% or more to show you are ready for the next level.</Text>
         {LEVELS.map((lv) => {
           const best = state.levelQuiz[lv];
           const pool = POOL.filter((e) => e.level === lv);

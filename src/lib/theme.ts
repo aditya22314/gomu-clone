@@ -2,22 +2,23 @@ export const C = {
   bg: '#FFF8F1',
   card: '#FFFFFF',
   ink: '#1F1B2E',
-  sub: '#6B6680',
+  sub: '#68617D',
   line: '#ECE6DD',
-  accent: '#FF6B4A', // persimmon
+  accent: '#AF3E26',
+  accentOnDark: '#FF6B4A',
   accentSoft: '#FFE3DA',
-  teal: '#14A38B',
+  teal: '#046D60',
   tealSoft: '#D7F3EC',
   gold: '#F2B705',
-  danger: '#D93838',
+  danger: '#BC3B3B',
   feedBg: '#120F1C',
 };
 
 export const LEVEL_COLOR: Record<string, string> = {
-  N5: '#14A38B',
-  N4: '#3D8BFD',
-  N3: '#8B5CF6',
-  N2: '#F08C00',
-  N1: '#D93838',
+  N5: '#08796A',
+  N4: '#1669BD',
+  N3: '#7443D1',
+  N2: '#9E5800',
+  N1: C.danger,
   Other: '#6B7280',
 };

@@ -1,61 +1,80 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { success } from '../lib/haptics';
 import { ACHIEVEMENTS, useStore } from '../lib/store';
 import { C } from '../lib/theme';
 
+type QueuedBadge = [string, number];
+
 // Pops up a small banner when a new badge is earned.
 export default function BadgeToast() {
   const { state, loaded } = useStore();
-  const insets = useSafeAreaInsets();
-  const seen = useRef<Set<string> | null>(null);
-  const [queue, setQueue] = useState<string[]>([]);
-  const y = useRef(new Animated.Value(-140)).current;
+  const achievements = state.achievements;
+  const seen = useRef<typeof achievements | null>(null);
+  const [queue, setQueue] = useState<QueuedBadge[]>([]);
 
   useEffect(() => {
     if (!loaded) return;
-    const ids = Object.keys(state.achievements);
-    if (!seen.current) {
-      // badges that already existed when the app opened are not news
-      seen.current = new Set(ids);
-      return;
-    }
-    const fresh = ids.filter((id) => !seen.current!.has(id));
-    if (fresh.length) {
-      fresh.forEach((id) => seen.current!.add(id));
-      setQueue((q) => [...q, ...fresh]);
-    }
-  }, [state.achievements, loaded]);
+    const previous = seen.current;
+    seen.current = achievements;
+    // Badges already present when the app opened are not new.
+    if (!previous) return;
 
-  // a reset clears badges; forget them so they can be celebrated again
-  useEffect(() => {
-    if (loaded && seen.current && Object.keys(state.achievements).length === 0) seen.current = new Set();
-  }, [state.achievements, loaded]);
+    const fresh = Object.entries(achievements).filter(([id]) => !Object.hasOwn(previous, id) && ACHIEVEMENTS.some((item) => item.id === id));
+    const changed = Object.entries(previous).some(([id, earnedAt]) => achievements[id] !== earnedAt);
+    if (fresh.length || changed) {
+      setQueue((pending) => [...pending.filter(([id, earnedAt]) => achievements[id] === earnedAt), ...fresh]);
+    }
+  }, [achievements, loaded]);
 
-  const current = queue[0];
+  const remove = useCallback((badge: QueuedBadge) => {
+    setQueue((pending) => pending.filter((item) => item !== badge));
+  }, []);
+
+  const current = queue.find(([id, earnedAt]) => achievements[id] === earnedAt);
+  const achievement = current && ACHIEVEMENTS.find((item) => item.id === current[0]);
+  if (!current || !achievement) return null;
+
+  return <BadgeBanner key={`${current[0]}-${current[1]}`} badge={current} achievement={achievement} onDismiss={remove} />;
+}
+
+function BadgeBanner({ badge, achievement, onDismiss }: {
+  badge: QueuedBadge;
+  achievement: (typeof ACHIEVEMENTS)[number];
+  onDismiss: (badge: QueuedBadge) => void;
+}) {
+  const insets = useSafeAreaInsets();
+  const [y] = useState(() => new Animated.Value(-140));
+  const exiting = useRef(false);
+
+  const dismiss = useCallback(() => {
+    if (exiting.current) return;
+    exiting.current = true;
+    Animated.timing(y, { toValue: -140, duration: 220, useNativeDriver: true }).start(({ finished }) => {
+      if (finished) onDismiss(badge);
+    });
+  }, [badge, onDismiss, y]);
+
   useEffect(() => {
-    if (!current) return;
     success();
     Animated.spring(y, { toValue: 0, useNativeDriver: true, friction: 7 }).start();
-    const t = setTimeout(dismiss, 3200);
-    return () => clearTimeout(t);
-  }, [current]);
+    const timer = setTimeout(dismiss, 3200);
+    return () => {
+      clearTimeout(timer);
+      y.stopAnimation();
+      exiting.current = false;
+    };
+  }, [dismiss, y]);
 
-  const dismiss = () => {
-    Animated.timing(y, { toValue: -140, duration: 220, useNativeDriver: true }).start(() => setQueue((q) => q.slice(1)));
-  };
-
-  const a = ACHIEVEMENTS.find((x) => x.id === current);
-  if (!a) return null;
   return (
     <Animated.View pointerEvents="box-none" style={[styles.wrap, { top: insets.top + 8, transform: [{ translateY: y }] }]}>
-      <Pressable style={styles.toast} onPress={dismiss} accessibilityRole="alert" accessibilityLabel={`Badge earned: ${a.title}`}>
-        <Text style={styles.emoji}>{a.emoji}</Text>
+      <Pressable style={styles.toast} onPress={dismiss} accessibilityRole="alert" accessibilityLabel={`Badge earned: ${achievement.title}`}>
+        <Text style={styles.emoji}>{achievement.emoji}</Text>
         <View style={{ flex: 1 }}>
           <Text style={styles.kicker}>Badge earned</Text>
-          <Text style={styles.title}>{a.title}</Text>
-          <Text style={styles.desc}>{a.desc}</Text>
+          <Text style={styles.title}>{achievement.title}</Text>
+          <Text style={styles.desc}>{achievement.desc}</Text>
         </View>
       </Pressable>
     </Animated.View>

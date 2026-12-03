@@ -1,8 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { CLIPS } from '../data/clips';
-import { Level, lookup, registerEntry } from '../data/dictionary';
+import { clearExtraEntries, Entry, Level, lookup, registerEntry } from '../data/dictionary';
 import { Card, Grade, newCard, schedule } from './srs';
+import { readBackup, readStoredState } from './stateBackup';
 
 export type Profile = {
   level: Level;
@@ -61,6 +62,14 @@ const INITIAL: State = {
 };
 
 const KEY = 'mimi.state.v1';
+const LEGACY_CAPTION_PREFIX = 'mimi-captions-v1:';
+
+function registerSavedEntries(state: State) {
+  clearExtraEntries();
+  for (const card of Object.values(state.cards)) {
+    if (card.entry) registerEntry(card.entry);
+  }
+}
 
 export function dayKey(d = new Date()): string {
   const y = d.getFullYear();
@@ -133,7 +142,7 @@ function bumpDay(s: State, patch: Partial<DayStats>): State {
 type Actions = {
   completeOnboarding: (p: Partial<Profile>) => void;
   updateProfile: (p: Partial<Profile>) => void;
-  saveWord: (word: string, clipId: string, lineJp: string, lineEn: string) => void;
+  saveWord: (word: string, clipId: string, lineJp: string, lineEn: string, entry?: Entry) => void;
   removeWord: (word: string) => void;
   addReel: (videoId: string, title: string) => void;
   removeReel: (videoId: string) => void;
@@ -143,7 +152,7 @@ type Actions = {
   recordLevelQuiz: (level: Level, score: number) => void;
   resetAll: () => Promise<void>;
   exportData: () => string;
-  importData: (json: string) => { ok: true; words: number } | { ok: false; error: string };
+  importData: (json: string) => Promise<{ ok: true; words: number; profile: Profile } | { ok: false; error: string }>;
 };
 
 type Ctx = { state: State; loaded: boolean } & Actions;
@@ -153,16 +162,26 @@ const StoreContext = createContext<Ctx | null>(null);
 export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<State>(INITIAL);
   const [loaded, setLoaded] = useState(false);
-  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const writes = useRef(Promise.resolve());
+  const persistedState = useRef<State | null>(null);
+  const replacing = useRef(false);
+
+  const enqueue = useCallback((write: () => Promise<void>) => {
+    const job = writes.current.then(write);
+    writes.current = job.catch(() => {});
+    return job;
+  }, []);
 
   useEffect(() => {
     void (async () => {
       try {
         const raw = await AsyncStorage.getItem(KEY);
         if (raw) {
-          const parsed = JSON.parse(raw) as State;
-          Object.values(parsed.cards ?? {}).forEach((c) => c.entry && registerEntry(c.entry));
-          setState({ ...INITIAL, ...parsed, profile: { ...DEFAULT_PROFILE, ...parsed.profile } });
+          const stored = readStoredState(JSON.parse(raw), INITIAL);
+          if (stored) {
+            registerSavedEntries(stored);
+            setState(stored);
+          }
         }
       } catch {
         // start fresh if storage is unreadable
@@ -172,26 +191,33 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (!loaded) return;
-    if (saveTimer.current) clearTimeout(saveTimer.current);
-    saveTimer.current = setTimeout(() => {
-      AsyncStorage.setItem(KEY, JSON.stringify(state)).catch(() => {});
-    }, 300);
-  }, [state, loaded]);
+    if (!loaded || replacing.current || state === INITIAL || state === persistedState.current) return;
+    void enqueue(async () => {
+      await AsyncStorage.setItem(KEY, JSON.stringify(state));
+      persistedState.current = state;
+    }).catch(() => console.warn('Could not save Mimi data on this device.'));
+  }, [enqueue, state, loaded]);
 
-  const stateRef = useRef(state);
-  stateRef.current = state;
+  const update = useCallback((fn: (s: State) => State) => {
+    if (!replacing.current) setState((s) => withAchievements(fn(s)));
+  }, []);
 
-  const update = useCallback((fn: (s: State) => State) => setState((s) => withAchievements(fn(s))), []);
-
-  const actions: Actions = useMemo(
+  const actions: Omit<Actions, 'exportData'> = useMemo(
     () => ({
       completeOnboarding: (p) => update((s) => ({ ...s, onboarded: true, profile: { ...s.profile, ...p } })),
       updateProfile: (p) => update((s) => ({ ...s, profile: { ...s.profile, ...p } })),
-      saveWord: (word, clipId, lineJp, lineEn) =>
-        update((s) =>
-          s.cards[word] ? s : { ...s, cards: { ...s.cards, [word]: newCard(word, clipId, lineJp, lineEn, Date.now(), lookup(word)) } },
-        ),
+      saveWord: (word, clipId, lineJp, lineEn, supplied) => {
+        if (replacing.current) return;
+        const entry = supplied?.surface === word ? supplied : lookup(word);
+        if (!entry) return;
+        registerEntry(entry);
+        update((s) => {
+          const existing = Object.hasOwn(s.cards, word) ? s.cards[word] : undefined;
+          if (existing?.entry) return s;
+          const card = existing ? { ...existing, entry } : newCard(word, clipId, lineJp, lineEn, Date.now(), entry);
+          return { ...s, cards: { ...s.cards, [word]: card } };
+        });
+      },
       addReel: (videoId, title) =>
         update((s) =>
           s.userReels.some((r) => r.videoId === videoId)
@@ -207,7 +233,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         }),
       review: (word, grade) =>
         update((s) => {
-          const c = s.cards[word];
+          const c = Object.hasOwn(s.cards, word) ? s.cards[word] : undefined;
           if (!c) return s;
           return bumpDay({ ...s, cards: { ...s.cards, [word]: schedule(c, grade) } }, { reviews: 1 });
         }),
@@ -220,36 +246,45 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       recordLevelQuiz: (level, score) =>
         update((s) => ({ ...s, levelQuiz: { ...s.levelQuiz, [level]: Math.max(score, s.levelQuiz[level] ?? 0) } })),
       resetAll: async () => {
-        await AsyncStorage.removeItem(KEY).catch(() => {});
-        setState(INITIAL);
-      },
-      exportData: () => JSON.stringify({ app: 'mimi', exportedAt: new Date().toISOString(), state: stateRef.current }),
-      importData: (json) => {
-        let parsed: { app?: string; state?: State };
+        if (replacing.current) throw new Error('A backup or deletion is already in progress.');
+        replacing.current = true;
         try {
-          parsed = JSON.parse(json.trim());
+          await enqueue(async () => {
+            const keys = await AsyncStorage.getAllKeys();
+            await AsyncStorage.multiRemove([KEY, ...keys.filter((key) => key.startsWith(LEGACY_CAPTION_PREFIX))]);
+            persistedState.current = null;
+          });
+          clearExtraEntries();
+          setState(INITIAL);
+        } finally {
+          replacing.current = false;
+        }
+      },
+      importData: async (json) => {
+        const incoming = readBackup(json, INITIAL);
+        if (!incoming) return { ok: false, error: "That doesn't look like a Mimi backup. Paste the whole text you exported." };
+        if (replacing.current) return { ok: false, error: 'A restore or deletion is already in progress.' };
+        replacing.current = true;
+        try {
+          await enqueue(async () => {
+            await AsyncStorage.setItem(KEY, JSON.stringify(incoming));
+            persistedState.current = incoming;
+          });
+          registerSavedEntries(incoming);
+          setState(incoming);
+          return { ok: true, words: Object.keys(incoming.cards).length, profile: incoming.profile };
         } catch {
-          return { ok: false, error: "That doesn't look like a Mimi backup. Paste the whole text you exported." };
+          return { ok: false, error: 'Could not save the backup on this device. Your current data is still open.' };
+        } finally {
+          replacing.current = false;
         }
-        const incoming = parsed?.state;
-        if (parsed?.app !== 'mimi' || !incoming || typeof incoming.cards !== 'object') {
-          return { ok: false, error: "That doesn't look like a Mimi backup. Paste the whole text you exported." };
-        }
-        Object.values(incoming.cards).forEach((c) => c.entry && registerEntry(c.entry));
-        setState({
-          ...INITIAL,
-          ...incoming,
-          onboarded: true,
-          profile: { ...DEFAULT_PROFILE, ...incoming.profile },
-          userReels: incoming.userReels ?? [],
-        });
-        return { ok: true, words: Object.keys(incoming.cards).length };
       },
     }),
-    [update],
+    [enqueue, update],
   );
 
-  return <StoreContext.Provider value={{ state, loaded, ...actions }}>{children}</StoreContext.Provider>;
+  const exportData = () => JSON.stringify({ app: 'mimi', exportedAt: new Date().toISOString(), state });
+  return <StoreContext.Provider value={{ state, loaded, ...actions, exportData }}>{children}</StoreContext.Provider>;
 }
 
 export function useStore(): Ctx {

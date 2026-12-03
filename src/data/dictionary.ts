@@ -538,15 +538,19 @@ d('差し控えよう', 'さしひかえよう', 'let\'s hold off (差し控え�
 export const DICTIONARY: Record<string, Entry> = Object.fromEntries(entries.map((e) => [e.surface, e]));
 export const ALL_ENTRIES = entries;
 
-// Words looked up online (Jisho) or restored from saved cards.
-const EXTRA: Record<string, Entry> = {};
+// Snapshots of words saved from glossaries and online lookups.
+const EXTRA = new Map<string, Entry>();
 
 export function registerEntry(e: Entry) {
-  if (!DICTIONARY[e.surface]) EXTRA[e.surface] = e;
+  if (!Object.hasOwn(DICTIONARY, e.surface) && !EXTRA.has(e.surface)) EXTRA.set(e.surface, e);
+}
+
+export function clearExtraEntries() {
+  EXTRA.clear();
 }
 
 export function lookup(surface: string): Entry | undefined {
-  return DICTIONARY[surface] ?? EXTRA[surface];
+  return Object.hasOwn(DICTIONARY, surface) ? DICTIONARY[surface] : EXTRA.get(surface);
 }
 
 export function hasKanji(s: string): boolean {

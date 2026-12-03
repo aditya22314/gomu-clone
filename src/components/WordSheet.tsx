@@ -1,15 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Linking, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Entry, joinTokens, lookup } from '../data/dictionary';
 import { lookupOnline } from '../lib/jisho';
 import { toRomaji } from '../lib/romaji';
 import { speakJapanese } from '../lib/speech';
 import { C, LEVEL_COLOR } from '../lib/theme';
+import { useAppIsActive } from '../lib/useAppIsActive';
 
 type Props = {
   word: string | null;
   saved: boolean;
-  onSave: () => void;
+  onSave: (entry: Entry) => void;
   onRemove: () => void;
   onClose: () => void;
   context?: { jp: string; en: string };
@@ -19,26 +20,36 @@ type Props = {
 };
 
 export default function WordSheet({ word, saved, onSave, onRemove, onClose, context, hint }: Props) {
-  const [online, setOnline] = useState<{ word: string; entry: Entry | null } | null>(null);
+  const [online, setOnline] = useState<{ key: string; entry: Entry | null } | null>(null);
+  const pronunciation = useRef<(() => void) | null>(null);
+  const appIsActive = useAppIsActive();
+  const { reading, base, pos } = hint ?? {};
   const given: Entry | undefined =
-    word && hint?.meaning ? { surface: word, reading: hint.reading ?? word, meaning: hint.meaning, level: hint.level ?? 'Other', pos: hint.pos ?? 'word' } : undefined;
+    word && hint?.meaning ? { surface: word, reading: reading ?? word, meaning: hint.meaning, level: hint.level ?? 'Other', pos: pos ?? 'word', base } : undefined;
   const local = word ? lookup(word) ?? given : undefined;
+  const hasLocal = Boolean(local);
+  const lookupKey = JSON.stringify([word, reading, base, pos]);
   useEffect(() => {
-    if (!word || local) return;
+    if (!word || hasLocal) return;
     let alive = true;
-    setOnline(null);
-    void lookupOnline(word, hint).then((entry) => alive && setOnline({ word, entry }));
+    void lookupOnline(word, { reading, base, pos }).then((entry) => alive && setOnline({ key: lookupKey, entry }));
     return () => {
       alive = false;
     };
-  }, [word]);
-  const fetched = online !== null && word !== null && online.word === word ? online : null;
+  }, [word, hasLocal, lookupKey, reading, base, pos]);
+  useEffect(() => () => pronunciation.current?.(), [appIsActive, word]);
+  const close = () => {
+    pronunciation.current?.();
+    setOnline(null);
+    onClose();
+  };
+  const fetched = online?.key === lookupKey ? online : null;
   const e = local ?? fetched?.entry ?? undefined;
   const loading = !!word && !local && !fetched;
   const failed = !!word && !local && !!fetched && !fetched.entry;
   return (
-    <Modal visible={!!word} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel="Close word card" />
+    <Modal visible={!!word} transparent animationType="slide" onRequestClose={close}>
+      <Pressable style={styles.backdrop} onPress={close} accessibilityRole="button" accessibilityLabel="Close word card" />
       {(loading || failed) && !!word && (
         <View style={styles.sheet}>
           <View style={styles.handle} />
@@ -50,11 +61,12 @@ export default function WordSheet({ word, saved, onSave, onRemove, onClose, cont
               <Text style={styles.romaji}>Looking it up…</Text>
             </View>
           ) : (
-            <Text style={[styles.meaning, { color: C.sub }]}>Couldn't load the meaning here. Check your connection, or open it in Jisho.</Text>
+            <Text style={[styles.meaning, { color: C.sub }]}>The meaning is unavailable here. Check your connection or open Jisho.</Text>
           )}
           <View style={styles.actions}>
             <Pressable
               style={[styles.btn, styles.btnGhost]}
+              accessibilityRole="link"
               onPress={() => Linking.openURL(`https://jisho.org/search/${encodeURIComponent(hint?.base ?? word)}`)}
             >
               <Text style={[styles.btnText, { color: C.ink }]}>Open in Jisho ↗</Text>
@@ -71,7 +83,10 @@ export default function WordSheet({ word, saved, onSave, onRemove, onClose, cont
               <Text style={styles.word}>{e.surface}</Text>
               <Text style={styles.romaji}>{toRomaji(e.reading, e.pos === 'particle')}</Text>
             </View>
-            <Pressable onPress={() => speakJapanese(e.surface)} style={styles.speak} accessibilityLabel="Play pronunciation">
+            <Pressable onPress={() => {
+              pronunciation.current?.();
+              pronunciation.current = speakJapanese(e.surface);
+            }} style={styles.speak} accessibilityRole="button" accessibilityLabel="Play pronunciation">
               <Text style={{ fontSize: 22 }}>🔊</Text>
             </Pressable>
           </View>
@@ -89,16 +104,17 @@ export default function WordSheet({ word, saved, onSave, onRemove, onClose, cont
           )}
           <View style={styles.actions}>
             {saved ? (
-              <Pressable style={[styles.btn, styles.btnGhost]} onPress={onRemove}>
+              <Pressable style={[styles.btn, styles.btnGhost]} onPress={onRemove} accessibilityRole="button">
                 <Text style={[styles.btnText, { color: C.ink }]}>✓ Saved · Remove</Text>
               </Pressable>
             ) : (
-              <Pressable style={styles.btn} onPress={onSave}>
+              <Pressable style={styles.btn} onPress={() => onSave(e)} accessibilityRole="button">
                 <Text style={styles.btnText}>＋ Save word</Text>
               </Pressable>
             )}
             <Pressable
               style={[styles.btn, styles.btnGhost]}
+              accessibilityRole="link"
               onPress={() => Linking.openURL(`https://jisho.org/search/${encodeURIComponent(e.base ?? e.surface)}`)}
             >
               <Text style={[styles.btnText, { color: C.ink }]}>Jisho ↗</Text>

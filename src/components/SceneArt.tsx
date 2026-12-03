@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useId, useState } from 'react';
 import { Animated, Easing, StyleSheet, View } from 'react-native';
 import Svg, { Circle, Defs, Ellipse, G, Line, LinearGradient, Path, Polygon, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { AnimeCharacter, CastMember } from './AnimeCharacter';
@@ -267,12 +267,12 @@ function BackdropArt({ kind }: { kind: Backdrop }) {
 }
 
 function Rain() {
-  const y = useRef(new Animated.Value(0)).current;
+  const [y] = useState(() => new Animated.Value(0));
   useEffect(() => {
-    const loop = Animated.loop(Animated.timing(y, { toValue: 1, duration: 700, easing: Easing.linear, useNativeDriver: true }));
+    const loop = Animated.loop(Animated.timing(y, { toValue: 1, duration: 700, easing: Easing.linear, useNativeDriver: true, isInteraction: false }));
     loop.start();
     return () => loop.stop();
-  }, []);
+  }, [y]);
   const drops = Array.from({ length: 40 }, (_, i) => [(i * 37) % 400, (i * 53) % 300]);
   return (
     <Animated.View
@@ -367,12 +367,12 @@ function Light({ mood, gid }: { mood: Mood; gid: string }) {
 
 // Floating motes: petals by day, warm dust indoors and at dusk, fireflies of light at night.
 function Particles({ mood }: { mood: Mood }) {
-  const t = useRef(new Animated.Value(0)).current;
+  const [t] = useState(() => new Animated.Value(0));
   useEffect(() => {
-    const loop = Animated.loop(Animated.timing(t, { toValue: 1, duration: 9000, easing: Easing.linear, useNativeDriver: true }));
+    const loop = Animated.loop(Animated.timing(t, { toValue: 1, duration: 9000, easing: Easing.linear, useNativeDriver: true, isInteraction: false }));
     loop.start();
     return () => loop.stop();
-  }, []);
+  }, [t]);
   const color = mood === 'day' ? '#FFC7D6' : mood === 'night' ? '#FFF3B0' : '#FFE6B8';
   const motes = [[30, 40], [90, 120], [150, 60], [210, 150], [270, 30], [330, 110], [380, 70], [60, 190], [240, 210], [350, 200]];
   return (
@@ -417,19 +417,20 @@ export default function SceneArt({
   const [top, bottom] = SKY[backdrop];
   const mood = MOOD[backdrop];
   const grade = GRADE[mood];
-  const id = `sky-${backdrop}`;
+  const rawId = useId();
+  const id = `sky-${rawId.replace(/[^a-zA-Z0-9]/g, '')}`;
   // slow camera drift so the still background feels alive
-  const cam = useRef(new Animated.Value(0)).current;
+  const [cam] = useState(() => new Animated.Value(0));
   useEffect(() => {
     const loop = Animated.loop(
       Animated.sequence([
-        Animated.timing(cam, { toValue: 1, duration: 12000, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
-        Animated.timing(cam, { toValue: 0, duration: 12000, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+        Animated.timing(cam, { toValue: 1, duration: 12000, easing: Easing.inOut(Easing.sin), useNativeDriver: true, isInteraction: false }),
+        Animated.timing(cam, { toValue: 0, duration: 12000, easing: Easing.inOut(Easing.sin), useNativeDriver: true, isInteraction: false }),
       ]),
     );
     loop.start();
     return () => loop.stop();
-  }, []);
+  }, [cam]);
 
   const speakerIdx = cast.findIndex((c) => c.name === speaker);
   return (

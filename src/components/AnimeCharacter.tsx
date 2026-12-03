@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useEffect, useId, useState } from 'react';
 import { Animated, Easing } from 'react-native';
 import Svg, { Circle, Defs, Ellipse, G, Line, LinearGradient, Path, Stop } from 'react-native-svg';
 
@@ -149,29 +149,29 @@ function Mouth({ shape }: { shape: number }) {
   );
 }
 
+function TalkingMouth() {
+  const [shape, setShape] = useState(0);
+
+  useEffect(() => {
+    const sequence = [2, 1, 3, 0, 2, 3, 1, 2, 0];
+    let index = 0;
+    const timer = setInterval(() => {
+      index = (index + 1) % sequence.length;
+      setShape(sequence[index]);
+    }, 110);
+    return () => clearInterval(timer);
+  }, []);
+
+  return <Mouth shape={shape} />;
+}
+
 // --- character --------------------------------------------------------------
 
 export function AnimeCharacter({ c, talking, flip }: Readonly<{ c: CastMember; talking: boolean; flip: boolean }>) {
   const rawId = useId();
   const gid = `ch${rawId.replace(/[^a-zA-Z0-9]/g, '')}`;
-  const [mouth, setMouth] = useState(0);
   const [blink, setBlink] = useState(false);
-  const breathe = useRef(new Animated.Value(0)).current;
-
-  // lip-sync: cycle through a few mouth shapes while this character speaks
-  useEffect(() => {
-    if (!talking) {
-      setMouth(0);
-      return;
-    }
-    const seq = [2, 1, 3, 0, 2, 3, 1, 2, 0];
-    let i = 0;
-    const t = setInterval(() => {
-      i = (i + 1) % seq.length;
-      setMouth(seq[i]);
-    }, 110);
-    return () => clearInterval(t);
-  }, [talking]);
+  const [breathe] = useState(() => new Animated.Value(0));
 
   // blink every few seconds
   useEffect(() => {
@@ -199,13 +199,13 @@ export function AnimeCharacter({ c, talking, flip }: Readonly<{ c: CastMember; t
   useEffect(() => {
     const loop = Animated.loop(
       Animated.sequence([
-        Animated.timing(breathe, { toValue: 1, duration: 1800, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
-        Animated.timing(breathe, { toValue: 0, duration: 1800, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+        Animated.timing(breathe, { toValue: 1, duration: 1800, easing: Easing.inOut(Easing.sin), useNativeDriver: true, isInteraction: false }),
+        Animated.timing(breathe, { toValue: 0, duration: 1800, easing: Easing.inOut(Easing.sin), useNativeDriver: true, isInteraction: false }),
       ]),
     );
     loop.start();
     return () => loop.stop();
-  }, []);
+  }, [breathe]);
 
   const feminine = FEMININE.includes(c.hair);
   const skin = c.skin ?? '#FFE3D0';
@@ -288,7 +288,7 @@ export function AnimeCharacter({ c, talking, flip }: Readonly<{ c: CastMember; t
             <Line key={`r${x}`} x1={x} y1={24} x2={x + 2.5} y2={20} stroke="#F2667A" strokeWidth={1} opacity={0.55} />
           ))}
 
-          <Mouth shape={mouth} />
+          {talking ? <TalkingMouth /> : <Mouth shape={0} />}
 
           {c.glasses && (
             <G stroke="#3A3046" strokeWidth={1.8} fill="#FFFFFF" fillOpacity={0.08}>

@@ -1,5 +1,6 @@
+import { Ionicons } from '@expo/vector-icons';
 import { useIsFocused } from '@react-navigation/native';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
   Image,
@@ -16,15 +17,15 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import YoutubePlayer, { getYoutubeMeta, YoutubeIframeRef } from '../components/YouTubeView';
+import YoutubePlayer, { type YoutubeIframeRef } from '../components/YouTubeView';
 import WordSheet from '../components/WordSheet';
 import { hasKanji } from '../data/dictionary';
 import { Show, SHOWS, ShowWord, showById } from '../data/officialClips';
-import { parseYouTubeId, Reel, ReelLine, ReelToken, REELS } from '../data/reels';
+import { parseYouTubeId, Reel, ReelLine, ReelToken, REELS, reelLineAt } from '../data/reels';
 import { toRomaji } from '../lib/romaji';
 import { useStore } from '../lib/store';
-import { CaptionStatus, useCaptionLines } from '../lib/useCaptions';
 import { C, LEVEL_COLOR } from '../lib/theme';
+import { useAppIsActive } from '../lib/useAppIsActive';
 
 type Tapped = {
   surface: string;
@@ -32,24 +33,13 @@ type Tapped = {
   context: { jp: string; en: string };
 };
 
-// The line being spoken at `now`: the latest one that has started. Auto-generated captions
-// overlap (each line stays up until the next one ends), so the first match would lag behind.
-export function lineAt(lines: ReelLine[], now: number): number {
-  for (let i = lines.length - 1; i >= 0; i--) if (lines[i].start <= now) return now < lines[i].end + 2 ? i : -1;
-  return -1;
-}
-
-const CAPTION_HINT: Record<CaptionStatus, string> = {
-  loading: 'Loading subtitles…',
-  ready: 'Subtitles appear here as the video plays. Tap any word to look it up.',
-  none: 'This video has no Japanese subtitles to tap. Listen closely and look up what you hear.',
-  error: "Couldn't load subtitles right now. Japanese captions show in the player when YouTube has them.",
-};
-
 const REEL_VIEWABILITY = { itemVisiblePercentThreshold: 60 };
+const MIN_PLAYER_SIZE = 200;
+const PLAYER_LOAD_TIMEOUT = 15000;
+const CAPTION_POLL_MS = 250;
 
 function lineText(l: ReelLine) {
-  return l.tokens.map((t) => t.s).join('');
+  return l.tokens.map((t) => t.s).join(' ');
 }
 
 function ReelSubtitle({
@@ -57,12 +47,14 @@ function ReelSubtitle({
   saved,
   showFurigana,
   showRomaji,
+  showEnglish,
   onTap,
 }: {
   line: ReelLine;
   saved: Record<string, unknown>;
   showFurigana: boolean;
   showRomaji: boolean;
+  showEnglish: boolean;
   onTap: (t: ReelToken) => void;
 }) {
   return (
@@ -85,7 +77,7 @@ function ReelSubtitle({
         })}
       </View>
       {showRomaji && line.tokens.every((t) => t.r || !hasKanji(t.s)) && <Text style={styles.subRomaji}>{line.tokens.map((t) => toRomaji(t.r ?? t.s, t.p === 'particle' || t.p === '助詞')).join(' ')}</Text>}
-      {line.en && <Text style={styles.subEn}>{line.en}</Text>}
+      {showEnglish && line.en && <Text style={styles.subEn}>{line.en}</Text>}
     </View>
   );
 }
@@ -108,7 +100,7 @@ function LookupBox({ onLookup }: { onLookup: (word: string) => void }) {
           autoCapitalize="none"
           returnKeyType="search"
         />
-        <Pressable style={styles.lookupBtn} onPress={go} accessibilityLabel="Look up word">
+        <Pressable style={styles.lookupBtn} onPress={go} accessibilityRole="button" accessibilityLabel="Look up word">
           <Text style={{ color: '#fff', fontWeight: '800' }}>Look up</Text>
         </Pressable>
       </View>
@@ -121,7 +113,7 @@ function ShowWords({ showId, saved, onTap }: { showId?: string; saved: Record<st
   if (!show) return null;
   return (
     <View style={styles.words}>
-      <Text style={styles.wordsLabel}>Words you'll hear in {show.name}</Text>
+      <Text style={styles.wordsLabel}>Vocabulary for {show.name}</Text>
       <View style={styles.wordsRow}>
         {show.words.map((w) => (
           <Pressable
@@ -145,117 +137,197 @@ function ShowWords({ showId, saved, onTap }: { showId?: string; saved: Record<st
 // The browser version can't embed YouTube, so it shows the clip's show and title (and the
 // YouTube thumbnail where images from YouTube are allowed) with a link to watch it there.
 function Thumb({ videoId, show, title, height, onPress }: { videoId: string; show?: Show; title: string; height: number; onPress: () => void }) {
-  const label = 'Plays inside the phone app. Tap to watch on YouTube.';
+  const label = `Watch on YouTube: ${title}`;
   return (
     <Pressable style={[styles.webPlayer, { height, backgroundColor: show?.color ?? '#000' }]} onPress={onPress} accessibilityRole="link" accessibilityLabel={label}>
-      {show && <Text style={styles.thumbJp}>{show.jp}</Text>}
-      {show && <Text style={styles.thumbTitle} numberOfLines={1}>{title}</Text>}
-      <Image source={{ uri: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` }} style={StyleSheet.absoluteFill} resizeMode="cover" />
-      <View style={styles.thumbShade} />
-      <View style={styles.playDot}>
-        <Text style={{ color: '#fff', fontSize: 22, marginLeft: 3 }}>▶</Text>
+      <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden style={StyleSheet.absoluteFill}>
+        <Image source={{ uri: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+        <View style={styles.thumbShade} />
       </View>
-      <Text style={styles.webPlayerText}>{label}</Text>
+      <View style={styles.playDot} aria-hidden>
+        <Ionicons name="play" size={22} color="#fff" style={{ marginLeft: 3 }} />
+      </View>
+      <Text style={styles.thumbLabel}>{label}</Text>
     </Pressable>
   );
 }
 
-function ReelCard({ reel, active, height, onRemove, onNext }: { reel: Reel; active: boolean; height: number; onRemove?: () => void; onNext?: () => void }) {
-  const { state, saveWord, removeWord, addWatchSeconds } = useStore();
-  const { width } = useWindowDimensions();
-  const p = state.profile;
+function ReelPlayer({ reel, width, height, lookupOpen, setLine, openOnYouTube, onNext }: {
+  reel: Reel;
+  width: number;
+  height: number;
+  lookupOpen: boolean;
+  setLine: (line?: ReelLine) => void;
+  openOnYouTube: () => void;
+  onNext?: () => void;
+}) {
+  const { addWatchSeconds } = useStore();
   const player = useRef<YoutubeIframeRef>(null);
-  const [playing, setPlaying] = useState(false);
-  const [lineIdx, setLineIdx] = useState(-1);
-  const [tapped, setTapped] = useState<Tapped | null>(null);
+  const lookupPausePending = useRef(false);
+  const [playRequested, setPlayRequested] = useState(false);
+  const [playerState, setPlayerState] = useState('unstarted');
+  const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
-  const show = showById(reel.show);
-  const { lines, status } = useCaptionLines(reel.videoId, reel.lines, active);
-  const openOnYouTube = () => {
-    void Linking.openURL(`https://www.youtube.com/watch?v=${reel.videoId}`);
+  const [playbackInterrupted, setPlaybackInterrupted] = useState(false);
+  const lines = reel.lines;
+  const suspended = lookupOpen && playbackInterrupted;
+  const playing = ready && !failed && !lookupOpen && playerState === 'playing';
+
+  const fail = useCallback(() => {
+    lookupPausePending.current = false;
+    setFailed(true);
+    setReady(false);
+    setPlayRequested(false);
+    setPlayerState('unstarted');
+    setLine(undefined);
+  }, [setLine]);
+
+  useEffect(() => {
+    if (ready || failed || suspended) return;
+    const timer = setTimeout(fail, PLAYER_LOAD_TIMEOUT);
+    return () => clearTimeout(timer);
+  }, [ready, failed, suspended, fail]);
+
+  useLayoutEffect(() => {
+    if (lookupOpen && playRequested) lookupPausePending.current = true;
+  }, [lookupOpen, playRequested]);
+
+  useEffect(() => {
+    if (!playing) return;
+    const timer = setInterval(() => addWatchSeconds(5), 5000);
+    return () => clearInterval(timer);
+  }, [playing, addWatchSeconds]);
+
+  useEffect(() => {
+    if (!playing || !lines?.length) return;
+    let cancelled = false;
+    let inFlight = false;
+    const poll = async () => {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const time = await player.current?.getCurrentTime();
+        if (!cancelled && typeof time === 'number') setLine(reelLineAt(lines, time));
+      } catch {
+        // The player may have been removed while answering.
+      } finally {
+        inFlight = false;
+      }
+    };
+    void poll();
+    const timer = setInterval(() => { void poll(); }, CAPTION_POLL_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [lines, playing, setLine]);
+
+  useEffect(() => () => setLine(undefined), [setLine]);
+
+  const onChangeState = (state: string) => {
+    if (state === 'playing' && lookupOpen && !playRequested) {
+      // Native Play can arrive after a lookup opens, before React has requested playback.
+      // Remove that player while the sheet is open because there is no new Pause prop to send.
+      setReady(false);
+      setPlayerState('unstarted');
+      setPlaybackInterrupted(true);
+      return;
+    }
+    setPlayerState(state);
+    if (state === 'playing' && !lookupOpen) {
+      lookupPausePending.current = false;
+      setPlayRequested(true);
+    } else if (state === 'paused') {
+      if (!lookupPausePending.current) setPlayRequested(false);
+      lookupPausePending.current = false;
+    } else if (state === 'ended') {
+      lookupPausePending.current = false;
+      setPlayRequested(false);
+      setLine(undefined);
+    }
   };
-  const playerW = Math.min(width, 440) - 24;
-  const playerH = Math.round((playerW * 9) / 16);
 
-  useEffect(() => setPlaying(active), [active]);
+  if (suspended) return <View style={[styles.playerWrap, { height, width }]} />;
 
-  // follow the video with the subtitles
-  useEffect(() => {
-    if (!active || !playing || !lines?.length) return;
-    const t = setInterval(() => {
-      void (async () => {
-        const now = (await player.current?.getCurrentTime().catch(() => 0)) ?? 0;
-        const i = lineAt(lines, now);
-        setLineIdx(i);
-      })();
-    }, 250);
-    return () => clearInterval(t);
-  }, [active, playing, lines]);
-
-  useEffect(() => {
-    if (!active || !playing) return;
-    const t = setInterval(() => addWatchSeconds(5), 5000);
-    return () => clearInterval(t);
-  }, [active, playing]);
-
-  const line = lines && lineIdx >= 0 ? lines[lineIdx] : undefined;
-  const context = (l?: ReelLine) => ({ jp: l ? lineText(l) : reel.title, en: `From “${reel.title}” · ${reel.channel} on YouTube` });
-
-  const playerView = () => {
-    if (Platform.OS === 'web') {
-      return <Thumb videoId={reel.videoId} show={show} title={reel.title} height={playerH} onPress={openOnYouTube} />;
-    }
-    // FlatList keeps nearby cards mounted. Remove their WebViews so offscreen audio stops.
-    if (!active) {
-      return <View style={[styles.playerWrap, { height: playerH, width: playerW }]} />;
-    }
-    if (failed) {
-      return (
-        <View style={[styles.webPlayer, { height: playerH }]}>
-          <Text style={styles.failTitle}>This clip can't play here</Text>
-          <Text style={styles.webPlayerText}>The channel may limit it to YouTube or to some countries.</Text>
-          <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}>
-            <Pressable style={styles.failBtn} onPress={openOnYouTube}>
-              <Text style={styles.failBtnText}>Open on YouTube</Text>
-            </Pressable>
-            {onNext && (
-              <Pressable style={[styles.failBtn, { backgroundColor: C.accent }]} onPress={onNext}>
-                <Text style={styles.failBtnText}>Next clip</Text>
-              </Pressable>
-            )}
-          </View>
-        </View>
-      );
-    }
+  if (failed) {
     return (
-      <View style={styles.playerWrap}>
-        <YoutubePlayer
-          ref={player}
-          height={playerH}
-          width={playerW}
-          videoId={reel.videoId}
-          play={playing && !tapped}
-          onError={() => setFailed(true)}
-          onChangeState={(s: string) => {
-            if (s === 'playing') setPlaying(true);
-            if (s === 'paused') setPlaying(false);
-          }}
-          initialPlayerParams={{
-            cc_lang_pref: 'ja',
-            showClosedCaptions: !reel.lines?.length,
-            start: reel.start,
-            end: reel.end,
-            rel: false,
-            modestbranding: true,
-          }}
-        />
+      <View style={[styles.webPlayer, { height }]}>
+        <Text style={styles.failTitle}>This clip couldn’t play</Text>
+        <Text style={styles.webPlayerText}>Check your connection, or open the clip on YouTube if embedding is unavailable.</Text>
+        <View style={styles.failActions}>
+          <Pressable accessibilityRole="button" style={styles.failBtn} onPress={() => setFailed(false)}>
+            <Text style={styles.failBtnText}>Retry</Text>
+          </Pressable>
+          <Pressable accessibilityRole="link" style={styles.failBtn} onPress={openOnYouTube}>
+            <Text style={styles.failBtnText}>Open on YouTube</Text>
+          </Pressable>
+          {onNext && (
+            <Pressable accessibilityRole="button" style={styles.failBtn} onPress={onNext}>
+              <Text style={styles.failBtnText}>Next clip</Text>
+            </Pressable>
+          )}
+        </View>
       </View>
     );
+  }
+
+  return (
+    <View style={styles.playerWrap}>
+      <YoutubePlayer
+        ref={player}
+        height={height}
+        width={width}
+        videoId={reel.videoId}
+        play={playRequested && !lookupOpen}
+        onReady={() => {
+          setPlaybackInterrupted(false);
+          setReady(true);
+        }}
+        onError={fail}
+        onChangeState={onChangeState}
+        webViewProps={{ onError: fail }}
+        initialPlayerParams={{
+          cc_lang_pref: 'ja',
+          showClosedCaptions: !lines?.length,
+          start: reel.start,
+          end: reel.end,
+          rel: false,
+        }}
+      />
+    </View>
+  );
+}
+
+function ReelCard({ reel, active, height, onRemove, onNext }: { reel: Reel; active: boolean; height: number; onRemove?: () => void; onNext?: () => void }) {
+  const { state, saveWord, removeWord } = useStore();
+  const { width } = useWindowDimensions();
+  const p = state.profile;
+  const [line, setLine] = useState<ReelLine>();
+  const [tapped, setTapped] = useState<Tapped | null>(null);
+  const show = showById(reel.show);
+  const openOnYouTube = () => {
+    void Linking.openURL(`https://www.youtube.com/watch?v=${reel.videoId}`).catch(() => {});
   };
+  const playerW = Math.min(width, 440) - 24;
+  const externalPlayer = Platform.OS === 'web' || playerW < MIN_PLAYER_SIZE;
+  const aspectHeight = Math.round((playerW * 9) / 16);
+  const playerH = externalPlayer ? aspectHeight : Math.max(MIN_PLAYER_SIZE, aspectHeight);
+  const context = (l?: ReelLine) => ({ jp: l ? lineText(l) : reel.title, en: `From “${reel.title}” · ${reel.channel} on YouTube` });
+  const captionHint = externalPlayer
+    ? 'Use CC on YouTube to see available captions.'
+    : reel.lines?.length
+      ? 'Play the clip to follow its tappable subtitles.'
+      : 'Use CC in the player to see available YouTube captions. You can look up words below.';
 
   return (
     <View style={[styles.card, { height }]}>
-      {playerView()}
+      {externalPlayer ? (
+        <Thumb videoId={reel.videoId} show={show} title={reel.title} height={playerH} onPress={openOnYouTube} />
+      ) : active ? (
+        <ReelPlayer reel={reel} width={playerW} height={playerH} lookupOpen={!!tapped} setLine={setLine} openOnYouTube={openOnYouTube} onNext={onNext} />
+      ) : (
+        <View style={[styles.playerWrap, { height: playerH, width: playerW }]} />
+      )}
 
       <View style={styles.metaRow}>
         <Text style={[styles.badge, { backgroundColor: LEVEL_COLOR[reel.level] }]}>{reel.level === 'Other' ? 'Your video' : reel.level}</Text>
@@ -268,34 +340,31 @@ function ReelCard({ reel, active, height, onRemove, onNext }: { reel: Reel; acti
           <Text style={styles.title} numberOfLines={2}>
             {reel.title}
           </Text>
-          <Pressable onPress={openOnYouTube}>
+          <Pressable accessibilityRole="link" onPress={openOnYouTube}>
             <Text style={styles.channel}>▶ {show ? `Official clip from ${reel.channel}` : reel.channel} · YouTube</Text>
           </Pressable>
         </View>
         {onRemove && (
-          <Pressable onPress={onRemove} style={styles.removeBtn} accessibilityLabel="Remove video">
+          <Pressable onPress={onRemove} style={styles.removeBtn} accessibilityRole="button" accessibilityLabel="Remove video">
             <Text style={{ color: '#fff' }}>✕</Text>
           </Pressable>
         )}
       </View>
 
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 12 }} keyboardShouldPersistTaps="handled">
-        {lines?.length ? (
-          line ? (
-            <View style={styles.subBox}>
-              <ReelSubtitle
-                line={line}
-                saved={state.cards}
-                showFurigana={p.showFurigana}
-                showRomaji={p.showRomaji}
-                onTap={(t) => setTapped({ surface: t.s, hint: { reading: t.r, base: t.b, pos: t.p }, context: context(line) })}
-              />
-            </View>
-          ) : (
-            <Text style={styles.hint}>Subtitles appear here as the video plays. Tap any word to look it up.</Text>
-          )
+        {line ? (
+          <View style={styles.subBox}>
+            <ReelSubtitle
+              line={line}
+              saved={state.cards}
+              showFurigana={p.showFurigana}
+              showRomaji={p.showRomaji}
+              showEnglish={p.showEnglish}
+              onTap={(t) => setTapped({ surface: t.s, hint: { reading: t.r, base: t.b, pos: t.p }, context: context(line) })}
+            />
+          </View>
         ) : (
-          <Text style={styles.hint}>{CAPTION_HINT[status]}</Text>
+          <Text style={styles.hint}>{captionHint}</Text>
         )}
         <ShowWords
           showId={reel.show}
@@ -316,7 +385,7 @@ function ReelCard({ reel, active, height, onRemove, onNext }: { reel: Reel; acti
         hint={tapped?.hint}
         saved={!!(tapped && state.cards[tapped.surface])}
         context={tapped?.context}
-        onSave={() => tapped && saveWord(tapped.surface, `yt:${reel.videoId}`, tapped.context.jp, tapped.context.en)}
+        onSave={(entry) => tapped && saveWord(tapped.surface, `yt:${reel.videoId}`, tapped.context.jp, tapped.context.en, entry)}
         onRemove={() => tapped && removeWord(tapped.surface)}
         onClose={() => setTapped(null)}
       />
@@ -324,34 +393,52 @@ function ReelCard({ reel, active, height, onRemove, onNext }: { reel: Reel; acti
   );
 }
 
-function AddVideo({ onDone }: { onDone: () => void }) {
+function AddVideo({ onDone }: { onDone: (added?: boolean) => void }) {
   const { addReel } = useStore();
   const [url, setUrl] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const request = useRef<AbortController | null>(null);
+
+  const abort = useCallback(() => {
+    request.current?.abort();
+    request.current = null;
+  }, []);
+  useEffect(() => abort, [abort]);
+
   const add = async () => {
+    if (request.current) return;
     const id = parseYouTubeId(url);
     if (!id) {
       setError("That doesn't look like a YouTube link. Paste a link like youtube.com/watch?v=… or youtube.com/shorts/…");
       return;
     }
     setBusy(true);
+    const controller = new AbortController();
+    request.current = controller;
+    const timeout = setTimeout(() => controller.abort(), 4000);
     let title = 'YouTube video';
     try {
-      const meta = await getYoutubeMeta(id);
-      title = meta.title || title;
+      const watchUrl = encodeURIComponent(`https://www.youtube.com/watch?v=${id}`);
+      const response = await fetch(`https://www.youtube.com/oembed?url=${watchUrl}&format=json`, { signal: controller.signal });
+      if (response.ok) {
+        const meta = await response.json();
+        if (typeof meta.title === 'string' && meta.title.trim()) title = meta.title;
+      }
     } catch {
       // keep the default title
+    } finally {
+      clearTimeout(timeout);
     }
+    if (request.current !== controller) return;
+    request.current = null;
     addReel(id, title);
-    setBusy(false);
-    setUrl('');
-    onDone();
+    onDone(true);
   };
   return (
     <View style={styles.addBox}>
       <Text style={styles.addTitle}>Add a YouTube video</Text>
-      <Text style={styles.addSub}>Paste any Japanese video or Short. It plays with Japanese captions, and you can look up and save words from it.</Text>
+      <Text style={styles.addSub}>Paste a YouTube video or Short. Playback and captions depend on what YouTube makes available.</Text>
       <TextInput
         id="add-video-url"
         value={url}
@@ -368,10 +455,10 @@ function AddVideo({ onDone }: { onDone: () => void }) {
       />
       {error && <Text style={{ color: C.danger, marginTop: 6 }}>{error}</Text>}
       <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
-        <Pressable style={[styles.addBtn, { backgroundColor: C.line }]} onPress={onDone}>
+        <Pressable accessibilityRole="button" style={[styles.addBtn, { backgroundColor: C.line }]} onPress={() => { abort(); onDone(); }}>
           <Text style={{ fontWeight: '800', color: C.ink }}>Cancel</Text>
         </Pressable>
-        <Pressable style={styles.addBtn} onPress={add} disabled={busy}>
+        <Pressable accessibilityRole="button" style={styles.addBtn} onPress={add} disabled={busy}>
           <Text style={{ fontWeight: '800', color: '#fff' }}>{busy ? 'Adding…' : 'Add video'}</Text>
         </Pressable>
       </View>
@@ -382,6 +469,7 @@ function AddVideo({ onDone }: { onDone: () => void }) {
 export default function ReelsScreen() {
   const { state, removeReel } = useStore();
   const focused = useIsFocused();
+  const appIsActive = useAppIsActive();
   const [height, setHeight] = useState(0);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
@@ -404,7 +492,7 @@ export default function ReelsScreen() {
     setActiveId(first ? (first.item as Reel).id : null);
   }, []);
 
-  const playableId = focused ? activeId : null;
+  const playableId = focused && appIsActive && !adding ? activeId : null;
 
   const renderItem = useCallback(
     ({ item, index }: { item: Reel & { mine?: boolean }; index: number }) => (
@@ -425,7 +513,7 @@ export default function ReelsScreen() {
         <View style={styles.topBar}>
           <Text style={styles.logo}>Reels</Text>
           <Text style={styles.topSub}>Official anime clips</Text>
-          <Pressable style={styles.addTop} onPress={() => setAdding(true)} accessibilityLabel="Add a YouTube video">
+          <Pressable accessibilityRole="button" style={styles.addTop} onPress={() => setAdding(true)} accessibilityLabel="Add video from YouTube">
             <Text style={{ color: C.ink, fontWeight: '800' }}>＋ Add video</Text>
           </Pressable>
         </View>
@@ -446,7 +534,17 @@ export default function ReelsScreen() {
             </Pressable>
           ))}
         </ScrollView>
-        {adding && <AddVideo onDone={() => setAdding(false)} />}
+        {adding && (
+          <AddVideo onDone={(added) => {
+            setAdding(false);
+            if (!added) return;
+            if (filter === 'mine') list.current?.scrollToOffset({ offset: 0, animated: false });
+            else {
+              setActiveId(null);
+              setFilter('mine');
+            }
+          }} />
+        )}
         <View style={{ flex: 1 }} onLayout={(e) => setHeight(e.nativeEvent.layout.height)}>
           {height > 0 && reels.length > 0 && (
             <FlatList
@@ -471,9 +569,9 @@ export default function ReelsScreen() {
               <Text style={{ fontSize: 54 }}>🎬</Text>
               <Text style={styles.emptyTitle}>Learn from real Japanese videos</Text>
               <Text style={styles.emptySub}>
-                Add any YouTube video or Short in Japanese. Watch it with Japanese captions, look up the words you hear and save them to your review deck.
+                Add a Japanese YouTube video or Short. Look up the words you hear and save them to your review deck.
               </Text>
-              <Pressable style={styles.addBtnBig} onPress={() => setAdding(true)}>
+              <Pressable accessibilityRole="button" style={styles.addBtnBig} onPress={() => setAdding(true)}>
                 <Text style={{ color: '#fff', fontWeight: '800', fontSize: 16 }}>＋ Add your first video</Text>
               </Pressable>
             </View>
@@ -495,10 +593,10 @@ const styles = StyleSheet.create({
   webPlayer: { borderRadius: 16, backgroundColor: '#000', alignItems: 'center', justifyContent: 'center', padding: 20, gap: 8 },
   webPlayerText: { color: 'rgba(255,255,255,0.85)', textAlign: 'center', fontSize: 13, fontWeight: '600' },
   thumbShade: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.35)' },
-  thumbJp: { position: 'absolute', top: 14, left: 16, right: 16, color: 'rgba(255,255,255,0.95)', fontSize: 26, fontWeight: '900' },
-  thumbTitle: { position: 'absolute', bottom: 14, left: 16, right: 16, color: 'rgba(255,255,255,0.9)', fontSize: 14, fontWeight: '700' },
+  thumbLabel: { color: '#fff', backgroundColor: 'rgba(0,0,0,0.82)', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, overflow: 'hidden', fontSize: 13, textAlign: 'center' },
   playDot: { width: 56, height: 56, borderRadius: 28, backgroundColor: 'rgba(255,0,0,0.9)', alignItems: 'center', justifyContent: 'center' },
   failTitle: { color: '#fff', fontWeight: '800', fontSize: 16 },
+  failActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8, marginTop: 6 },
   failBtn: { backgroundColor: 'rgba(255,255,255,0.18)', borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8 },
   failBtnText: { color: '#fff', fontWeight: '800' },
   showTag: { fontSize: 12, fontWeight: '800', marginBottom: 2 },

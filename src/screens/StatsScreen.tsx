@@ -1,5 +1,6 @@
+import { useIsFocused } from '@react-navigation/native';
 import React from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Level, LEVELS, lookup } from '../data/dictionary';
 import { isMastered } from '../lib/srs';
@@ -40,6 +41,7 @@ function bestStreak(days: Record<string, DayStats>): number {
 
 export default function StatsScreen() {
   const { state } = useStore();
+  const focused = useIsFocused();
   const streak = computeStreak(state.days);
   const today = state.days[dayKey()] ?? { seconds: 0, reviews: 0, clips: 0 };
   const goalSec = state.profile.dailyGoalMin * 60;
@@ -67,7 +69,7 @@ export default function StatsScreen() {
   const activeDays = Object.values(state.days).filter((d) => d.seconds >= 30 || d.reviews > 0 || d.clips > 0).length;
 
   const cards = Object.values(state.cards);
-  const byLevel = LEVELS.map((lv) => ({ lv, n: cards.filter((c) => lookup(c.word)?.level === lv).length }));
+  const byLevel = LEVELS.map((lv) => ({ lv, n: cards.filter((c) => (c.entry ?? lookup(c.word))?.level === lv).length }));
   const otherWords = cards.length - byLevel.reduce((a, b) => a + b.n, 0);
   const mastered = cards.filter(isMastered).length;
 
@@ -78,7 +80,7 @@ export default function StatsScreen() {
 
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
-      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
+      <ScrollView tabIndex={Platform.OS === 'web' ? (focused ? 0 : -1) : undefined} contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
         <Text style={styles.h1}>Progress</Text>
 
         <View style={styles.row}>

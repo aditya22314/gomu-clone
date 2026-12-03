@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useIsFocused } from '@react-navigation/native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Pressable, ScrollView, StyleSheet, Text, View, ListViewToken as ViewToken } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -8,45 +9,68 @@ import WordSheet from '../components/WordSheet';
 import { CATEGORIES, Category, Clip, CLIPS } from '../data/clips';
 import { LEVELS } from '../data/dictionary';
 import { success } from '../lib/haptics';
-import { speakJapanese, stopSpeaking } from '../lib/speech';
+import { speakJapanese } from '../lib/speech';
+import { useAppIsActive } from '../lib/useAppIsActive';
 import { useStore } from '../lib/store';
 import { C, LEVEL_COLOR } from '../lib/theme';
 
 type Filter = 'mine' | 'all' | Category;
+const SCENE_VIEWABILITY = { itemVisiblePercentThreshold: 60 };
 
-function ClipCard({ clip, active, height }: { clip: Clip; active: boolean; height: number }) {
+function ClipCard({ clip, selected, visible, height }: { clip: Clip; selected: boolean; visible: boolean; height: number }) {
   const { state, saveWord, removeWord, addWatchSeconds, markClipWatched, updateProfile } = useStore();
   const p = state.profile;
   const [lineIdx, setLineIdx] = useState(0);
-  const [playing, setPlaying] = useState(false);
+  const [playing, setPlaying] = useState(selected);
   const [finished, setFinished] = useState(false);
   const [word, setWord] = useState<{ surface: string; line: number } | null>(null);
-  const gen = useRef(0);
+  const [replay, setReplay] = useState(0);
+  const [wasSelected, setWasSelected] = useState(selected);
+  const watchRemainderMs = useRef(0);
+  const playLine = selected && visible && playing && !word;
 
-  // auto-play when the card becomes active
-  useEffect(() => {
-    if (active) {
-      setLineIdx(0);
-      setFinished(false);
-      setPlaying(true);
-    } else {
-      setPlaying(false);
-      gen.current++;
-      stopSpeaking();
-    }
-  }, [active]);
+  if (selected !== wasSelected) {
+    setWasSelected(selected);
+    setLineIdx(0);
+    setPlaying(selected);
+    setFinished(false);
+    if (!selected) setWord(null);
+  }
 
   useEffect(() => {
-    if (!playing || !active || word) return;
-    const myGen = ++gen.current;
+    if (!playLine) return;
     const line = clip.lines[lineIdx];
-    void speakJapanese(line.jp.replace(/ /g, ''), {
+    let nextLine: ReturnType<typeof setTimeout> | undefined;
+    let speakingSince: number | undefined;
+    let watchTimer: ReturnType<typeof setInterval> | undefined;
+
+    const recordWatchTime = () => {
+      if (speakingSince === undefined) return;
+      const now = performance.now();
+      const elapsed = now - speakingSince + watchRemainderMs.current;
+      speakingSince = now;
+      watchRemainderMs.current = elapsed % 1000;
+      const seconds = Math.floor(elapsed / 1000);
+      if (seconds > 0) addWatchSeconds(seconds);
+    };
+    const stopWatchTime = () => {
+      clearInterval(watchTimer);
+      recordWatchTime();
+      speakingSince = undefined;
+    };
+
+    const cancel = speakJapanese(line.jp.replace(/ /g, ''), {
       slow: p.slowAudio,
       voice: line.voice,
+      onStart: () => {
+        if (speakingSince !== undefined) return;
+        speakingSince = performance.now();
+        watchTimer = setInterval(recordWatchTime, 5000);
+      },
+      onStopped: stopWatchTime,
       onDone: () => {
-        if (gen.current !== myGen) return;
-        setTimeout(() => {
-          if (gen.current !== myGen) return;
+        stopWatchTime();
+        nextLine = setTimeout(() => {
           if (lineIdx + 1 < clip.lines.length) setLineIdx(lineIdx + 1);
           else {
             setPlaying(false);
@@ -57,17 +81,11 @@ function ClipCard({ clip, active, height }: { clip: Clip; active: boolean; heigh
       },
     });
     return () => {
-      gen.current++;
-      stopSpeaking();
+      cancel();
+      stopWatchTime();
+      clearTimeout(nextLine);
     };
-  }, [playing, active, lineIdx, word, p.slowAudio]);
-
-  // count watch time while playing
-  useEffect(() => {
-    if (!playing || !active || word) return;
-    const t = setInterval(() => addWatchSeconds(5), 5000);
-    return () => clearInterval(t);
-  }, [playing, active, word]);
+  }, [addWatchSeconds, clip, lineIdx, markClipWatched, p.slowAudio, playLine, replay]);
 
   const togglePlay = () => {
     if (finished) {
@@ -81,6 +99,7 @@ function ClipCard({ clip, active, height }: { clip: Clip; active: boolean; heigh
     setLineIdx(i);
     setFinished(false);
     setPlaying(true);
+    setReplay((current) => current + 1);
   };
 
   const sel = word ? clip.lines[word.line] : undefined;
@@ -95,12 +114,17 @@ function ClipCard({ clip, active, height }: { clip: Clip; active: boolean; heigh
           cast={clip.cast}
           rain={clip.rain}
           speaker={playing || finished ? clip.lines[lineIdx].speaker : undefined}
-          talking={playing && active && !word}
+          talking={playLine}
         />
         {(playing || finished) && (
           <Text style={styles.speaker}>{clip.lines[lineIdx].speaker}</Text>
         )}
-        <View style={styles.dots} accessibilityLabel={`Line ${Math.max(1, shownLine + 1)} of ${clip.lines.length}`}>
+        <View
+          style={styles.dots}
+          accessibilityRole="progressbar"
+          accessibilityLabel="Scene progress"
+          accessibilityValue={{ min: 0, max: clip.lines.length, now: shownLine + 1 }}
+        >
           {clip.lines.map((l, i) => (
             <View key={`${l.speaker}:${l.jp}`} style={[styles.dot, i <= shownLine && styles.dotOn]} />
           ))}
@@ -112,7 +136,7 @@ function ClipCard({ clip, active, height }: { clip: Clip; active: boolean; heigh
         <Text style={styles.badgeGhost}>{CATEGORIES.find((c) => c.key === clip.category)?.jp}</Text>
         <Text style={styles.title} numberOfLines={1}>{clip.title}</Text>
         {seen && (
-          <View style={styles.seen} accessibilityLabel="Watched">
+          <View style={styles.seen}>
             <Ionicons name="checkmark-circle" size={14} color="#7CE0C3" />
             <Text style={styles.seenText}>Watched</Text>
           </View>
@@ -138,19 +162,20 @@ function ClipCard({ clip, active, height }: { clip: Clip; active: boolean; heigh
       </ScrollView>
 
       <View style={styles.controls}>
-        <Pressable style={styles.ctrl} onPress={() => replayLine(Math.max(0, lineIdx - 1))} accessibilityLabel="Previous line">
+        <Pressable style={styles.ctrl} onPress={() => replayLine(Math.max(0, lineIdx - 1))} accessibilityRole="button" accessibilityLabel="Previous line">
           <Ionicons name="play-skip-back" size={20} color="#fff" />
         </Pressable>
-        <Pressable style={[styles.ctrl, styles.ctrlMain]} onPress={togglePlay} accessibilityLabel={finished ? 'Replay scene' : playing ? 'Pause' : 'Play'}>
+        <Pressable style={[styles.ctrl, styles.ctrlMain]} onPress={togglePlay} accessibilityRole="button" accessibilityLabel={finished ? 'Replay scene' : playing ? 'Pause' : 'Play'}>
           <Ionicons name={finished ? 'refresh' : playing ? 'pause' : 'play'} size={28} color={C.ink} style={!playing && !finished ? { marginLeft: 3 } : undefined} />
         </Pressable>
-        <Pressable style={styles.ctrl} onPress={() => replayLine(lineIdx)} accessibilityLabel="Repeat line">
+        <Pressable style={styles.ctrl} onPress={() => replayLine(lineIdx)} accessibilityRole="button" accessibilityLabel="Repeat line">
           <Ionicons name="repeat" size={22} color="#fff" />
         </Pressable>
         <Pressable
           style={[styles.ctrl, p.slowAudio && styles.ctrlOn]}
           onPress={() => updateProfile({ slowAudio: !p.slowAudio })}
-          accessibilityLabel="Toggle slow audio"
+          accessibilityRole="button"
+          accessibilityLabel="0.7× slow audio"
           accessibilityState={{ selected: p.slowAudio }}
         >
           <Text style={[styles.ctrlText, p.slowAudio && { color: C.ink }]}>0.7×</Text>
@@ -162,10 +187,10 @@ function ClipCard({ clip, active, height }: { clip: Clip; active: boolean; heigh
         word={word?.surface ?? null}
         saved={!!(word && state.cards[word.surface])}
         context={sel ? { jp: sel.jp, en: sel.en } : undefined}
-        onSave={() => {
+        onSave={(entry) => {
           if (!word || !sel) return;
           success();
-          saveWord(word.surface, clip.id, sel.jp, sel.en);
+          saveWord(word.surface, clip.id, sel.jp, sel.en, entry);
         }}
         onRemove={() => word && removeWord(word.surface)}
         onClose={() => setWord(null)}
@@ -176,35 +201,46 @@ function ClipCard({ clip, active, height }: { clip: Clip; active: boolean; heigh
 
 export default function FeedScreen() {
   const { state } = useStore();
-  const [filter, setFilter] = useState<Filter>('mine');
+  const focused = useIsFocused();
+  const appActive = useAppIsActive();
+  const [{ feed, activeId }, setFeedState] = useState(() => ({
+    feed: { filter: 'mine' as Filter, level: state.profile.level, watched: state.watched },
+    activeId: undefined as string | undefined,
+  }));
   const [height, setHeight] = useState(0);
-  const [activeId, setActiveId] = useState<string | null>(null);
+  const visible = focused && appActive;
+
+  if (feed.level !== state.profile.level) {
+    setFeedState({ feed: { filter: feed.filter, level: state.profile.level, watched: state.watched }, activeId: undefined });
+  }
 
   const clips = useMemo(() => {
-    const myLevel = LEVELS.indexOf(state.profile.level);
+    const myLevel = LEVELS.indexOf(feed.level);
     let list = CLIPS;
-    if (filter === 'mine') list = CLIPS.filter((c) => Math.abs(LEVELS.indexOf(c.level) - myLevel) <= 1);
-    else if (filter !== 'all') list = CLIPS.filter((c) => c.category === filter);
+    if (feed.filter === 'mine') list = CLIPS.filter((c) => Math.abs(LEVELS.indexOf(c.level) - myLevel) <= 1);
+    else if (feed.filter !== 'all') list = CLIPS.filter((c) => c.category === feed.filter);
     // put the learner's own level first, then nearest levels; unwatched first
     return [...list].sort((a, b) => {
       const da = Math.abs(LEVELS.indexOf(a.level) - myLevel);
       const db = Math.abs(LEVELS.indexOf(b.level) - myLevel);
       if (da !== db) return da - db;
-      return Number(state.watched.includes(a.id)) - Number(state.watched.includes(b.id));
+      return Number(feed.watched.includes(a.id)) - Number(feed.watched.includes(b.id));
     });
     // only re-sort when the filter or level changes, not on every watch
-  }, [filter, state.profile.level]);
+  }, [feed]);
 
-  useEffect(() => setActiveId(clips[0]?.id ?? null), [clips]);
-
-  const onViewable = useRef(({ viewableItems }: { viewableItems: ViewToken[] }) => {
+  const onViewable = useCallback(({ viewableItems }: { viewableItems: ViewToken[] }) => {
     const first = viewableItems.find((v) => v.isViewable);
-    if (first) setActiveId((first.item as Clip).id);
-  }).current;
+    const id = (first?.item as Clip | undefined)?.id;
+    setFeedState((current) => current.feed === feed && current.activeId !== id ? { feed, activeId: id } : current);
+  }, [feed]);
 
   const renderItem = useCallback(
-    ({ item }: { item: Clip }) => <ClipCard clip={item} active={item.id === activeId} height={height} />,
-    [activeId, height],
+    ({ item }: { item: Clip }) => {
+      const selected = item.id === activeId;
+      return <ClipCard clip={item} selected={selected} visible={visible} height={height} />;
+    },
+    [activeId, height, visible],
   );
 
   const chips: { key: Filter; label: string }[] = [
@@ -216,11 +252,20 @@ export default function FeedScreen() {
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
       <View style={styles.topBar}>
-        <Text style={styles.logo}>mimi<Text style={{ color: C.accent }}>耳</Text></Text>
+        <Text style={styles.logo}>mimi<Text style={{ color: C.accentOnDark }}>耳</Text></Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingRight: 12 }}>
           {chips.map((c) => (
-            <Pressable key={c.key} onPress={() => setFilter(c.key)} style={[styles.chip, filter === c.key && styles.chipOn]}>
-              <Text style={[styles.chipText, filter === c.key && { color: C.ink }]}>{c.label}</Text>
+            <Pressable
+              key={c.key}
+              onPress={() => {
+                if (c.key === feed.filter) return;
+                setFeedState({ feed: { filter: c.key, level: state.profile.level, watched: state.watched }, activeId: undefined });
+              }}
+              accessibilityRole="button"
+              accessibilityState={{ selected: feed.filter === c.key }}
+              style={[styles.chip, feed.filter === c.key && styles.chipOn]}
+            >
+              <Text style={[styles.chipText, feed.filter === c.key && { color: C.ink }]}>{c.label}</Text>
             </Pressable>
           ))}
         </ScrollView>
@@ -228,6 +273,7 @@ export default function FeedScreen() {
       <View style={{ flex: 1 }} onLayout={(e) => setHeight(e.nativeEvent.layout.height)}>
         {height > 0 && (
           <FlatList
+            key={`${feed.filter}:${feed.level}`}
             data={clips}
             keyExtractor={(c) => c.id}
             renderItem={renderItem}
@@ -236,7 +282,7 @@ export default function FeedScreen() {
             decelerationRate="fast"
             showsVerticalScrollIndicator={false}
             onViewableItemsChanged={onViewable}
-            viewabilityConfig={{ itemVisiblePercentThreshold: 60 }}
+            viewabilityConfig={SCENE_VIEWABILITY}
             getItemLayout={(_, i) => ({ length: height, offset: height * i, index: i })}
             extraData={activeId}
             ListEmptyComponent={<Text style={{ color: '#fff', padding: 24 }}>No scenes match this filter yet.</Text>}
@@ -263,7 +309,7 @@ const styles = StyleSheet.create({
   title: { color: '#fff', fontWeight: '700', fontSize: 16, flex: 1 },
   subs: { flexGrow: 0, maxHeight: '46%' },
   controls: { flexDirection: 'row', justifyContent: 'center', gap: 14, marginTop: 8 },
-  ctrl: { width: 46, height: 46, borderRadius: 23, backgroundColor: 'rgba(255,255,255,0.18)', alignItems: 'center', justifyContent: 'center' },
+  ctrl: { width: 46, height: 46, borderRadius: 23, backgroundColor: 'rgba(0,0,0,0.65)', alignItems: 'center', justifyContent: 'center' },
   ctrlMain: { width: 60, height: 60, borderRadius: 30, backgroundColor: '#fff' },
   ctrlOn: { backgroundColor: '#fff' },
   ctrlText: { color: '#fff', fontSize: 13, fontWeight: '800' },
@@ -272,5 +318,5 @@ const styles = StyleSheet.create({
   dotOn: { backgroundColor: '#fff' },
   seen: { flexDirection: 'row', alignItems: 'center', gap: 3 },
   seenText: { color: '#7CE0C3', fontSize: 11, fontWeight: '700' },
-  hint: { color: 'rgba(255,255,255,0.55)', fontSize: 11, textAlign: 'center', marginTop: 8 },
+  hint: { color: '#fff', backgroundColor: 'rgba(0,0,0,0.65)', fontSize: 11, textAlign: 'center', marginTop: 8, borderRadius: 6, overflow: 'hidden', padding: 4 },
 });

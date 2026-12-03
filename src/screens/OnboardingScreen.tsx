@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Pill, Stepper } from '../components/Choice';
@@ -27,11 +27,16 @@ export default function OnboardingScreen() {
   const [challenges, setChallenges] = useState<string[]>([]);
   const [goal, setGoal] = useState(10);
   const [hour, setHour] = useState(20);
+  const [finishing, setFinishing] = useState(false);
+  const finishingRef = useRef(false);
 
   const toggle = (arr: string[], set: (a: string[]) => void, v: string) =>
     set(arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v]);
 
   const finish = async (reminder: boolean) => {
+    if (finishingRef.current) return;
+    finishingRef.current = true;
+    setFinishing(true);
     let reminderOn = false;
     if (reminder) reminderOn = await scheduleDailyReminder(hour, 0);
     completeOnboarding({ level, reasons, challenges, dailyGoalMin: goal, reminderOn, reminderHour: hour, reminderMinute: 0 });
@@ -53,13 +58,13 @@ export default function OnboardingScreen() {
       </View>
       <Text style={styles.logo}>mimi<Text style={{ color: C.accent }}>耳</Text></Text>
       <Text style={styles.title}>Learn Japanese from scenes and real videos.</Text>
-      <Text style={styles.sub}>50 animated scenes from N5 to N1, plus any YouTube video you add. Tap a word to see what it means, save it, and review it right before you'd forget it. Free, with no ads and no account.</Text>
+      <Text style={styles.sub}>Learn with 50 animated scenes from N5 to N1. Tap a scene word to look it up, save it, and review it. Your progress stays on this device. Reels play through YouTube, which may show ads.</Text>
     </View>,
     <View key="level">
-      <Text style={styles.title}>What's your Japanese level?</Text>
+      <Text style={styles.title}>What’s your Japanese level?</Text>
       <Text style={styles.sub}>You can change this anytime.</Text>
       {LEVELS.map((lv) => (
-        <Pressable key={lv} onPress={() => setLevel(lv)} style={[styles.option, level === lv && { borderColor: LEVEL_COLOR[lv], backgroundColor: '#fff' }]}>
+        <Pressable key={lv} onPress={() => setLevel(lv)} accessibilityRole="radio" accessibilityState={{ checked: level === lv }} style={[styles.option, level === lv && { borderColor: LEVEL_COLOR[lv], backgroundColor: '#fff' }]}>
           <Text style={[styles.levelTag, { backgroundColor: LEVEL_COLOR[lv] }]}>{lv}</Text>
           <Text style={styles.optionText}>{LEVEL_DESC[lv]}</Text>
           {level === lv && <Text>✓</Text>}
@@ -70,7 +75,7 @@ export default function OnboardingScreen() {
       <Text style={styles.title}>Why are you learning?</Text>
       <Text style={styles.sub}>Pick as many as you like.</Text>
       <View style={styles.wrap}>{REASONS.map((r) => <Pill key={r} label={r} on={reasons.includes(r)} onPress={() => toggle(reasons, setReasons, r)} />)}</View>
-      <Text style={[styles.title, { marginTop: 24 }]}>What's hardest for you?</Text>
+      <Text style={[styles.title, { marginTop: 24 }]}>What’s hardest for you?</Text>
       <View style={styles.wrap}>{CHALLENGES.map((r) => <Pill key={r} label={r} on={challenges.includes(r)} onPress={() => toggle(challenges, setChallenges, r)} />)}</View>
     </View>,
     <View key="goal">
@@ -80,7 +85,7 @@ export default function OnboardingScreen() {
         <Stepper value={goal} min={5} max={60} step={5} onChange={setGoal} format={(v) => `${v} min`} />
       </View>
       <Text style={[styles.title, { marginTop: 32 }]}>Daily reminder</Text>
-      <Text style={styles.sub}>We'll send one gentle nudge a day at this time.</Text>
+      <Text style={styles.sub}>If enabled, Mimi sends one reminder a day around this time.</Text>
       <View style={{ marginTop: 20, alignItems: 'center' }}>
         <Stepper value={hour} min={0} max={23} onChange={setHour} format={(h) => formatTime(h, 0)} />
       </View>
@@ -97,21 +102,21 @@ export default function OnboardingScreen() {
       <ScrollView contentContainerStyle={{ padding: 24, flexGrow: 1 }}>{steps[step]}</ScrollView>
       <View style={styles.footer}>
         {step > 0 && (
-          <Pressable style={[styles.btn, styles.ghost]} onPress={() => setStep(step - 1)}>
+          <Pressable style={[styles.btn, styles.ghost]} accessibilityRole="button" disabled={finishing} onPress={() => setStep(step - 1)}>
             <Text style={[styles.btnText, { color: C.ink }]}>Back</Text>
           </Pressable>
         )}
         {last ? (
           <>
-            <Pressable style={[styles.btn, styles.ghost]} onPress={() => finish(false)}>
+            <Pressable style={[styles.btn, styles.ghost]} accessibilityRole="button" disabled={finishing} onPress={() => void finish(false)}>
               <Text style={[styles.btnText, { color: C.ink }]}>No reminder</Text>
             </Pressable>
-            <Pressable style={styles.btn} onPress={() => finish(true)}>
-              <Text style={styles.btnText}>Start learning</Text>
+            <Pressable style={styles.btn} accessibilityRole="button" disabled={finishing} onPress={() => void finish(true)}>
+              <Text style={styles.btnText}>{finishing ? 'Starting…' : 'Start learning'}</Text>
             </Pressable>
           </>
         ) : (
-          <Pressable style={styles.btn} onPress={() => setStep(step + 1)}>
+          <Pressable style={styles.btn} accessibilityRole="button" onPress={() => setStep(step + 1)}>
             <Text style={styles.btnText}>{step === 0 ? 'Get started' : 'Continue'}</Text>
           </Pressable>
         )}

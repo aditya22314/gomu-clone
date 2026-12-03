@@ -1,35 +1,40 @@
 # Mimi 耳 privacy policy
 
-_Last updated: 28 November 2026_
+_Last updated 2 December 2026_
 
-Mimi is a free app for learning Japanese. It has no accounts, no ads, no analytics and no tracking. This page explains
-what happens to your information when you use it.
+Mimi is a free app for learning Japanese. Mimi has no accounts, runs no analytics of its own, and does not sell user
+data. YouTube may display ads in its player and processes information under Google's privacy policy.
 
 ## What Mimi stores
 
-Everything you create in Mimi stays on your phone: your level and goals from onboarding, saved words, review
-schedule, quiz results, streaks, badges, settings and your reminder time. It is kept in the app's private storage and
-is never sent to us. We don't run any servers and can't see it.
+Mimi stores your level and goals from onboarding, saved words, review schedule, quiz results, streaks, badges,
+settings, reminder time and added videos in the app's private storage. Mimi does not run a server or receive this
+information. Mimi disables Android cloud backup for app data. The operating system may still move app data during a
+device-to-device transfer.
 
-Deleting the app, or using **Profile > Danger zone > Delete everything**, removes all of it. A backup you export from
-**Profile > Back up my data** is plain text that you choose where to keep or share.
+Using **Profile > Danger zone > Delete all my data** removes the learning data stored in Mimi and cancels the local
+reminder. Uninstalling the app also removes its local data. A backup you export from **Profile > Back up my data**
+is plain text that you choose where to keep or share. To remove an exported backup, delete the copy where you stored it.
 
 ## What Mimi sends to other services
 
-Some features need the internet. When you use them, your phone talks directly to these services, which see the same
-things any website sees (such as your IP address and device type):
+Some features connect directly to third-party services. These services can receive connection information such as an IP
+address or device details.
 
-- **YouTube** (Google). Reels and clips play in YouTube's official embedded player. To show tap-to-learn subtitles,
-  Mimi asks YouTube for that video's captions while you watch. Google's privacy policy applies:
-  https://policies.google.com/privacy
-- **Jisho.org.** When you tap a word that isn't in Mimi's built-in dictionary, the word is looked up on Jisho.org.
-  Only the word is sent. "Open in Jisho" links open Jisho.org in your browser.
+- **YouTube** (Google). When you open the player, YouTube receives the video ID and may receive app and device
+  information and interactions with playback or ads. In the browser, Reels loads video thumbnails from YouTube. Adding a
+  video requests its title from YouTube using the video ID. YouTube handles the player's captions and may show ads.
+  [Google Privacy Policy](https://policies.google.com/privacy)
+- **Jisho.org.** Looking up a word that Mimi cannot define locally sends the query to Jisho.org. Links labeled
+  “Jisho” or “Open in Jisho” also send the requested word when they open in your browser. [Jisho.org](https://jisho.org/)
+- **Device speech engine.** Mimi supplies Japanese text to your device's speech engine when it reads a scene or
+  pronounces a word. The engine's network use depends on the voice and settings you use.
 
-Mimi doesn't send your saved words, progress or any personal details to these services.
+Mimi does not send your learning history or backup to these services as part of these requests.
 
 ## Permissions
 
-- **Notifications**, only if you turn on the daily reminder. The reminder is scheduled on your phone; no push service is used.
+- **Notifications**, only if you turn on the daily reminder. Mimi schedules the reminder on your phone.
 - **Internet**, for the features above.
 - **Vibration**, for light touch feedback.
 

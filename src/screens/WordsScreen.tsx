@@ -1,5 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useMemo, useState } from 'react';
+import { useIsFocused } from '@react-navigation/native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import WordSheet from '../components/WordSheet';
@@ -11,18 +12,24 @@ import { speakJapanese } from '../lib/speech';
 import { Card, describeDue, formatGap, Grade, isDue, isMastered, schedule } from '../lib/srs';
 import { useStore } from '../lib/store';
 import { C, LEVEL_COLOR } from '../lib/theme';
+import { useAppIsActive } from '../lib/useAppIsActive';
 
 function ReviewSession({ queue: initial, onExit }: { queue: string[]; onExit: () => void }) {
   const { state, review } = useStore();
+  const focused = useIsFocused();
+  const appIsActive = useAppIsActive();
   const [queue, setQueue] = useState(initial);
   const [idx, setIdx] = useState(0);
   const [revealed, setRevealed] = useState(false);
   const [done, setDone] = useState(0);
   const [missed, setMissed] = useState(0);
 
-  const word = queue[idx];
-  const card = word ? state.cards[word] : undefined;
-  const e = word ? lookup(word) : undefined;
+  const activeIndex = queue.findIndex((word, i) => i >= idx && Object.hasOwn(state.cards, word) && Boolean(state.cards[word].entry ?? lookup(word)));
+  const word = queue[activeIndex];
+  const card = word === undefined ? undefined : state.cards[word];
+  const e = card?.entry ?? (card ? lookup(card.word) : undefined);
+  const pronunciation = useRef<(() => void) | null>(null);
+  useEffect(() => () => pronunciation.current?.(), [appIsActive, focused, word]);
 
   if (!card || !e) {
     return (
@@ -31,8 +38,7 @@ function ReviewSession({ queue: initial, onExit }: { queue: string[]; onExit: ()
         <Text style={styles.h2}>All caught up</Text>
         <Text style={[styles.sub, { textAlign: 'center' }]}>
           You did {done} review{done === 1 ? '' : 's'}
-          {missed > 0 ? `, and went over ${missed} tricky word${missed === 1 ? '' : 's'} again` : ''}. Each word comes back right before you'd
-          forget it.
+          {missed > 0 ? `, and went over ${missed} tricky word${missed === 1 ? '' : 's'} again` : ''}. Mimi brings each word back on its review schedule.
         </Text>
         <Pressable style={styles.primary} onPress={onExit}>
           <Text style={styles.primaryText}>Done</Text>
@@ -48,10 +54,10 @@ function ReviewSession({ queue: initial, onExit }: { queue: string[]; onExit: ()
       // show a missed word once more at the end of this session
       warning();
       setMissed((m) => m + 1);
-      if (!queue.slice(idx + 1).includes(word)) setQueue((q) => [...q, word]);
+      if (!queue.slice(activeIndex + 1).includes(word)) setQueue((q) => [...q, word]);
     } else tap();
     setRevealed(false);
-    setIdx((i) => i + 1);
+    setIdx(activeIndex + 1);
   };
 
   const clip = CLIPS.find((c) => c.id === card.clipId);
@@ -62,9 +68,9 @@ function ReviewSession({ queue: initial, onExit }: { queue: string[]; onExit: ()
         <Pressable onPress={onExit} accessibilityLabel="Close review" hitSlop={10}>
           <Ionicons name="close" size={26} color={C.ink} />
         </Pressable>
-        <Text style={styles.sub}>{idx + 1} / {queue.length}</Text>
+        <Text style={styles.sub}>{activeIndex + 1} / {queue.length}</Text>
       </View>
-      <View style={styles.progress}><View style={[styles.progressFill, { width: `${(idx / queue.length) * 100}%` }]} /></View>
+      <View style={styles.progress}><View style={[styles.progressFill, { width: `${(activeIndex / queue.length) * 100}%` }]} /></View>
       <Pressable style={styles.flash} onPress={() => setRevealed(true)}>
         <Text style={[styles.levelTag, { backgroundColor: LEVEL_COLOR[e.level] }]}>{e.level}</Text>
         {revealed && <Text style={styles.sub}>{e.reading} · {toRomaji(e.reading, e.pos === 'particle')}</Text>}
@@ -81,7 +87,10 @@ function ReviewSession({ queue: initial, onExit }: { queue: string[]; onExit: ()
         ) : (
           <Text style={[styles.sub, { marginTop: 24 }]}>Do you remember it? Tap to reveal.</Text>
         )}
-        <Pressable onPress={() => speakJapanese(e.surface)} style={styles.speakBtn} accessibilityLabel="Play pronunciation">
+        <Pressable onPress={() => {
+          pronunciation.current?.();
+          pronunciation.current = speakJapanese(e.surface);
+        }} style={styles.speakBtn} accessibilityRole="button" accessibilityLabel="Play pronunciation">
           <Ionicons name="volume-high" size={22} color={C.accent} />
         </Pressable>
       </Pressable>
@@ -106,18 +115,20 @@ function ReviewSession({ queue: initial, onExit }: { queue: string[]; onExit: ()
 
 export default function WordsScreen() {
   const { state, removeWord, saveWord } = useStore();
+  const focused = useIsFocused();
   const [reviewing, setReviewing] = useState<string[] | null>(null);
   const [open, setOpen] = useState<Card | null>(null);
   const [query, setQuery] = useState('');
   const [level, setLevel] = useState<Level | 'all'>('all');
 
   const cards = useMemo(() => Object.values(state.cards).sort((a, b) => a.due - b.due), [state.cards]);
-  const due = cards.filter((c) => isDue(c));
+  const reviewable = cards.filter((c) => c.entry ?? lookup(c.word));
+  const due = reviewable.filter((c) => isDue(c));
   const mastered = cards.filter(isMastered).length;
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
     return cards.filter((c) => {
-      const e = lookup(c.word);
+      const e = c.entry ?? lookup(c.word);
       if (level !== 'all' && e?.level !== level) return false;
       if (!q) return true;
       return [c.word, e?.reading, e?.meaning, e && toRomaji(e.reading)].some((f) => f?.toLowerCase().includes(q));
@@ -156,8 +167,8 @@ export default function WordsScreen() {
                 {due.length ? `Review now · ${due.length} word${due.length === 1 ? '' : 's'}` : 'Nothing to review right now'}
               </Text>
             </Pressable>
-            {cards.length > 0 && (
-              <Pressable style={styles.secondary} onPress={() => setReviewing(cards.map((c) => c.word))}>
+            {reviewable.length > 0 && (
+              <Pressable style={styles.secondary} onPress={() => setReviewing(reviewable.map((c) => c.word))}>
                 <Text style={[styles.primaryText, { color: C.ink }]}>Practice all anyway</Text>
               </Pressable>
             )}
@@ -209,7 +220,7 @@ export default function WordsScreen() {
           )
         }
         renderItem={({ item }) => {
-          const e = lookup(item.word);
+          const e = item.entry ?? lookup(item.word);
           return (
             <Pressable style={styles.wordRow} onPress={() => setOpen(item)}>
               <View style={{ flex: 1 }}>
@@ -225,13 +236,13 @@ export default function WordsScreen() {
         }}
       />
       <WordSheet
-        word={open?.word ?? null}
-        saved={!!(open && state.cards[open.word])}
+        word={focused ? open?.word ?? null : null}
+        saved={Boolean(open && Object.hasOwn(state.cards, open.word))}
         context={open ? { jp: open.lineJp, en: open.lineEn } : undefined}
-        onSave={() => {
+        onSave={(entry) => {
           if (!open) return;
           success();
-          saveWord(open.word, open.clipId, open.lineJp, open.lineEn);
+          saveWord(open.word, open.clipId, open.lineJp, open.lineEn, entry);
         }}
         onRemove={() => {
           if (open) removeWord(open.word);

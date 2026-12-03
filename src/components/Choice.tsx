@@ -15,9 +15,23 @@ export function Pill({ label, on, onPress, color }: { label: string; on: boolean
   );
 }
 
-export function Toggle({ label, value, onChange, hint }: { label: string; value: boolean; onChange: (v: boolean) => void; hint?: string }) {
+type ToggleProps = {
+  label: string;
+  value: boolean;
+  onChange: (value: boolean) => void;
+  hint?: string;
+  disabled?: boolean;
+};
+
+export function Toggle({ label, value, onChange, hint, disabled }: ToggleProps) {
   return (
-    <Pressable style={styles.toggleRow} onPress={() => onChange(!value)} accessibilityRole="switch" accessibilityState={{ checked: value }}>
+    <Pressable
+      style={[styles.toggleRow, disabled && styles.disabled]}
+      onPress={() => onChange(!value)}
+      accessibilityRole="switch"
+      aria-checked={value}
+      disabled={disabled}
+    >
       <View style={{ flex: 1 }}>
         <Text style={styles.toggleLabel}>{label}</Text>
         {hint && <Text style={styles.hint}>{hint}</Text>}
@@ -29,14 +43,36 @@ export function Toggle({ label, value, onChange, hint }: { label: string; value:
   );
 }
 
-export function Stepper({ value, onChange, min, max, step = 1, format }: { value: number; onChange: (v: number) => void; min: number; max: number; step?: number; format?: (v: number) => string }) {
+type StepperProps = {
+  value: number;
+  onChange: (value: number) => void;
+  min: number;
+  max: number;
+  step?: number;
+  format?: (value: number) => string;
+  disabled?: boolean;
+};
+
+export function Stepper({ value, onChange, min, max, step = 1, format, disabled }: StepperProps) {
   return (
     <View style={styles.stepper}>
-      <Pressable style={styles.stepBtn} onPress={() => onChange(Math.max(min, value - step))} accessibilityLabel="Decrease">
+      <Pressable
+        style={[styles.stepBtn, disabled && styles.disabled]}
+        onPress={() => onChange(Math.max(min, value - step))}
+        accessibilityRole="button"
+        accessibilityLabel="Decrease"
+        disabled={disabled}
+      >
         <Text style={styles.stepText}>−</Text>
       </Pressable>
       <Text style={styles.stepValue}>{format ? format(value) : value}</Text>
-      <Pressable style={styles.stepBtn} onPress={() => onChange(Math.min(max, value + step))} accessibilityLabel="Increase">
+      <Pressable
+        style={[styles.stepBtn, disabled && styles.disabled]}
+        onPress={() => onChange(Math.min(max, value + step))}
+        accessibilityRole="button"
+        accessibilityLabel="Increase"
+        disabled={disabled}
+      >
         <Text style={styles.stepText}>＋</Text>
       </Pressable>
     </View>
@@ -49,7 +85,8 @@ const styles = StyleSheet.create({
   toggleRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 12 },
   toggleLabel: { color: C.ink, fontSize: 16, fontWeight: '600' },
   hint: { color: C.sub, fontSize: 12, marginTop: 2 },
-  track: { width: 50, height: 30, borderRadius: 15, backgroundColor: C.line, padding: 3, justifyContent: 'center' },
+  disabled: { opacity: 0.55 },
+  track: { width: 50, height: 30, borderRadius: 15, backgroundColor: C.sub, padding: 3, justifyContent: 'center' },
   thumb: { width: 24, height: 24, borderRadius: 12, backgroundColor: '#fff' },
   stepper: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   stepBtn: { width: 40, height: 40, borderRadius: 20, backgroundColor: C.line, alignItems: 'center', justifyContent: 'center' },

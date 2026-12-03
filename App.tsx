@@ -6,6 +6,7 @@ import * as Notifications from 'expo-notifications';
 import React from 'react';
 import { ActivityIndicator, Platform, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { enableScreens } from 'react-native-screens';
 import BadgeToast from './src/components/BadgeToast';
 import { isDue } from './src/lib/srs';
 import { StoreProvider, useStore } from './src/lib/store';
@@ -18,7 +19,10 @@ import ReelsScreen from './src/screens/ReelsScreen';
 import StatsScreen from './src/screens/StatsScreen';
 import WordsScreen from './src/screens/WordsScreen';
 
-if (Platform.OS !== 'web') {
+if (Platform.OS === 'web') {
+  // Hide inactive tabs from keyboard focus while preserving their state.
+  enableScreens();
+} else {
   Notifications.setNotificationHandler({
     handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: false, shouldSetBadge: false }),
   });
@@ -27,9 +31,11 @@ if (Platform.OS !== 'web') {
 const Tab = createBottomTabNavigator();
 
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
-const icon = (name: string) => ({ focused, color, size }: { focused: boolean; color: string; size: number }) => (
-  <Ionicons name={(focused ? name : `${name}-outline`) as IconName} size={size} color={color} />
-);
+function icon(name: string) {
+  return function TabIcon({ focused, color, size }: { focused: boolean; color: string; size: number }) {
+    return <Ionicons name={(focused ? name : `${name}-outline`) as IconName} size={size} color={color} />;
+  };
+}
 
 function Root() {
   const { state, loaded } = useStore();

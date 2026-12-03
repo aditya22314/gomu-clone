@@ -1,44 +1,67 @@
 import * as Speech from 'expo-speech';
+import { Platform } from 'react-native';
 
-let voiceCache: Speech.Voice[] | null = null;
+type SpeechOptions = {
+  slow?: boolean;
+  voice?: 'a' | 'b';
+  onStart?: () => void;
+  onDone?: () => void;
+  onStopped?: () => void;
+};
 
-async function japaneseVoices(): Promise<Speech.Voice[]> {
-  if (voiceCache) return voiceCache;
-  try {
-    const all = await Speech.getAvailableVoicesAsync();
-    voiceCache = all.filter((v) => v.language?.toLowerCase().startsWith('ja'));
-  } catch {
-    voiceCache = [];
-  }
+let voiceCache: Promise<Speech.Voice[]> | undefined;
+let cancelCurrent: (() => void) | undefined;
+let pendingStop = Promise.resolve();
+
+function japaneseVoices() {
+  voiceCache ??= Speech.getAvailableVoicesAsync().then(
+    (voices) => voices.filter((voice) => voice.language?.toLowerCase().startsWith('ja')),
+    () => [],
+  );
   return voiceCache;
 }
 
-export async function speakJapanese(
-  text: string,
-  opts: { slow?: boolean; voice?: 'a' | 'b'; onDone?: () => void } = {},
-) {
-  // Some devices (and browsers without a Japanese voice) never fire onDone,
-  // so a fallback timer keeps the scene moving.
-  let finished = false;
-  const once = () => {
-    if (finished) return;
-    finished = true;
-    clearTimeout(fallback);
-    opts.onDone?.();
-  };
-  const fallback = setTimeout(once, 1500 + text.length * (opts.slow ? 380 : 260));
-  const voices = await japaneseVoices();
-  const pick = voices.length > 1 && opts.voice === 'b' ? voices[1] : voices[0];
-  Speech.speak(text, {
-    language: 'ja-JP',
-    voice: pick?.identifier,
-    rate: opts.slow ? 0.7 : 0.95,
-    pitch: opts.voice === 'b' ? 1.15 : 0.95,
-    onDone: once,
-    onError: once,
-  });
+function stopNativeSpeech() {
+  // Expo stops the entire queue. Wait for it before submitting the next utterance.
+  pendingStop = pendingStop.then(() => Speech.stop()).catch(() => {});
 }
 
-export function stopSpeaking() {
-  Speech.stop();
+export function speakJapanese(text: string, options: SpeechOptions = {}): () => void {
+  cancelCurrent?.();
+  let submitted = false;
+  const finish = (completed: boolean, stopNative = false) => {
+    if (cancelCurrent !== cancel) return;
+    cancelCurrent = undefined;
+    clearTimeout(fallback);
+    if (stopNative && submitted) stopNativeSpeech();
+    if (completed) options.onDone?.();
+    else options.onStopped?.();
+  };
+  const cancel = () => finish(false, true);
+  cancelCurrent = cancel;
+
+  // Keep the scene moving if the speech engine never reports completion.
+  const fallback = setTimeout(() => finish(true, true), 1500 + text.length * (options.slow ? 380 : 260));
+  void (async () => {
+    // Some browsers never resolve voice discovery. Let the engine choose by language on web.
+    const voices = Platform.OS === 'web' ? [] : await japaneseVoices();
+    await pendingStop;
+    if (cancelCurrent !== cancel) return;
+    const pick = voices.length > 1 && options.voice === 'b' ? voices[1] : voices[0];
+    submitted = true;
+    Speech.speak(text, {
+      language: 'ja-JP',
+      voice: pick?.identifier,
+      rate: options.slow ? 0.7 : 0.95,
+      pitch: options.voice === 'b' ? 1.15 : 0.95,
+      onStart: () => {
+        if (cancelCurrent === cancel) options.onStart?.();
+      },
+      onDone: () => finish(true),
+      onError: () => finish(true),
+      onStopped: () => finish(false),
+    });
+  })().catch(() => finish(true, true));
+
+  return cancel;
 }

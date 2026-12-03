@@ -18,6 +18,7 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
+      "allowBackup": false,
       "package": "com.mimi.japanese",
       "blockedPermissions": [
         "android.permission.READ_EXTERNAL_STORAGE",
@@ -39,8 +40,9 @@
           "resizeMode": "contain",
           "backgroundColor": "#FFF8F1"
         }
-      ]
+      ],
+      "expo-font"
     ],
-    "description": "Learn Japanese by listening: original scenes, tap-to-learn words, YouTube clips with Japanese subtitles, and spaced-repetition review."
+    "description": "Learn Japanese with original listening scenes, tappable vocabulary, YouTube clips, and spaced-repetition review."
   }
 }

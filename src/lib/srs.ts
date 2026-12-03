@@ -17,6 +17,7 @@ export type Card = {
 };
 
 const DAY = 24 * 60 * 60 * 1000;
+const MAX_INTERVAL_DAYS = 36_500;
 
 export function newCard(word: string, clipId: string, lineJp: string, lineEn: string, now = Date.now(), entry?: Entry): Card {
   return { word, addedAt: now, due: now, interval: 0, ease: 2.5, reps: 0, lapses: 0, clipId, lineJp, lineEn, entry };
@@ -36,6 +37,8 @@ export function schedule(card: Card, grade: Grade, now = Date.now()): Card {
   if (reps === 0) interval = grade === 'easy' ? 3 : grade === 'hard' ? 0.5 : 1;
   else if (reps === 1) interval = grade === 'easy' ? 7 : grade === 'hard' ? 2 : 3;
   else interval = Math.max(1, interval * (grade === 'hard' ? 1.2 : grade === 'easy' ? ease * 1.3 : ease));
+  // Keep the due date finite even when an existing deck has unusually large intervals.
+  interval = Math.min(interval, MAX_INTERVAL_DAYS);
   reps += 1;
   return { ...card, interval, ease, reps, lapses, due: now + interval * DAY };
 }

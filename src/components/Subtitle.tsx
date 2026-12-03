@@ -2,6 +2,7 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { hasKanji, isPunctuation, lookup } from '../data/dictionary';
 import { toRomaji } from '../lib/romaji';
+import { C } from '../lib/theme';
 
 type Props = {
   jp: string;
@@ -31,10 +32,10 @@ export function lineRomaji(jp: string): string {
 }
 
 export default function Subtitle({ jp, en, active, showFurigana, showRomaji, showEnglish, savedWords, onTapWord, dark }: Props) {
-  const color = dark ? '#FFFFFF' : '#1F1B2E';
-  const dim = dark ? 'rgba(255,255,255,0.7)' : '#6B6680';
+  const color = dark ? '#FFFFFF' : C.ink;
+  const dim = dark ? '#F2EEFA' : C.sub;
   return (
-    <View style={[styles.wrap, active && (dark ? styles.activeDark : styles.activeLight)]}>
+    <View style={[styles.wrap, dark && styles.dark, active && (dark ? styles.activeDark : styles.activeLight)]}>
       <View style={styles.row}>
         {tokensOf(jp).map((t, i) => {
           const entry = lookup(t);
@@ -47,18 +48,19 @@ export default function Subtitle({ jp, en, active, showFurigana, showRomaji, sho
             );
           }
           const saved = !!savedWords[t];
+          const reading = showFurigana && hasKanji(t) ? entry.reading : '';
           return (
             <Pressable
               key={i}
               onPress={() => onTapWord(t)}
               accessibilityRole="button"
-              accessibilityLabel={`${t}, ${entry.meaning}`}
+              accessibilityLabel={`${reading ? `${reading} ` : ''}${t}, ${entry.meaning}`}
               style={({ pressed }) => [styles.token, pressed && { opacity: 0.6 }]}
             >
               {showFurigana && (
-                <Text style={[styles.furigana, { color: dim }]}>{hasKanji(t) ? entry.reading : ' '}</Text>
+                <Text style={[styles.furigana, { color: dim }]}>{reading || ' '}</Text>
               )}
-              <Text style={[styles.jp, { color }, styles.tappable, saved && styles.saved]}>{t}</Text>
+              <Text style={[styles.jp, { color }, styles.tappable, saved && (dark ? styles.savedDark : styles.savedLight)]}>{t}</Text>
             </Pressable>
           );
         })}
@@ -71,14 +73,16 @@ export default function Subtitle({ jp, en, active, showFurigana, showRomaji, sho
 
 const styles = StyleSheet.create({
   wrap: { paddingVertical: 8, paddingHorizontal: 10, borderRadius: 14, marginVertical: 3 },
-  activeDark: { backgroundColor: 'rgba(0,0,0,0.35)' },
+  dark: { backgroundColor: 'rgba(0,0,0,0.60)' },
+  activeDark: { backgroundColor: 'rgba(0,0,0,0.72)' },
   activeLight: { backgroundColor: '#FFE3DA' },
   row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-end' },
   token: { alignItems: 'center', marginRight: 2 },
   furigana: { fontSize: 10, lineHeight: 13 },
   jp: { fontSize: 22, fontWeight: '600' },
   tappable: { textDecorationLine: 'underline', textDecorationStyle: 'dotted' },
-  saved: { color: '#FFB199' },
+  savedDark: { color: '#FFD3C2' },
+  savedLight: { color: '#8F3D2D' },
   romaji: { fontSize: 13, marginTop: 4, fontStyle: 'italic' },
   en: { fontSize: 15, marginTop: 2 },
 });

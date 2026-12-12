@@ -22,3 +22,6 @@ export const LEVEL_COLOR: Record<string, string> = {
   N1: C.danger,
   Other: '#6B7280',
 };
+
+// Keeps text screens at a readable width on tablets; phones are unaffected.
+export const READABLE = { width: '100%', maxWidth: 680, alignSelf: 'center' } as const;

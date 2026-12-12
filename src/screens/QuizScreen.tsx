@@ -3,64 +3,28 @@ import { useIsFocused } from '@react-navigation/native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ALL_ENTRIES, Entry, hasKanji, joinTokens, Level, LEVELS, lookup } from '../data/dictionary';
+import { Entry, Level, LEVELS, lookup } from '../data/dictionary';
+import { buildQuestion, POOL, shuffle } from '../lib/quiz';
 import { success, warning } from '../lib/haptics';
-import { speakJapanese } from '../lib/speech';
+import { speakJapanese, useVoiceStatus } from '../lib/speech';
+import { isDue } from '../lib/srs';
 import { useStore } from '../lib/store';
-import { C, LEVEL_COLOR } from '../lib/theme';
+import { C, LEVEL_COLOR, READABLE } from '../lib/theme';
 import { useAppIsActive } from '../lib/useAppIsActive';
-
-type QType = 'meaning' | 'reading' | 'listen' | 'context';
-type Question = { entry: Entry; type: QType; choices: string[]; answer: string; sentence?: { jp: string; en: string } };
-type Context = { jp: string; en: string };
-
-const POOL = ALL_ENTRIES.filter((e) => e.pos !== 'symbol' && e.pos !== 'name');
-
-function shuffle<T>(a: T[]): T[] {
-  const b = [...a];
-  for (let i = b.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [b[i], b[j]] = [b[j], b[i]];
-  }
-  return b;
-}
-
-function buildQuestion(entry: Entry, ctx?: Context): Question {
-  const types: QType[] = ['meaning', 'listen'];
-  if (hasKanji(entry.surface)) types.push('reading');
-  // the sentence the word was saved from makes a fill-in-the-blank question
-  const tokens = ctx?.jp.split(' ') ?? [];
-  const canBlank = tokens.length > 1 && tokens.includes(entry.surface);
-  if (canBlank) types.push('context', 'context');
-  const type = types[Math.floor(Math.random() * types.length)];
-  const field = (e: Entry) => (type === 'meaning' ? e.meaning : type === 'reading' ? e.reading : e.surface);
-  const answer = field(entry);
-  const candidates = shuffle(POOL.filter((e) => e.surface !== entry.surface && field(e) !== answer && (type !== 'reading' || hasKanji(e.surface))));
-  // prefer distractors from the same level so the quiz isn't too easy
-  const others = [...candidates.filter((e) => e.level === entry.level), ...candidates.filter((e) => e.level !== entry.level)];
-  const distractors: string[] = [];
-  for (const o of others) {
-    const v = field(o);
-    if (!distractors.includes(v)) distractors.push(v);
-    if (distractors.length === 3) break;
-  }
-  const sentence =
-    type === 'context' && ctx ? { jp: joinTokens(tokens.map((t) => (t === entry.surface ? '＿＿' : t)).join(' ')), en: ctx.en } : undefined;
-  return { entry, type, answer, choices: shuffle([answer, ...distractors]), sentence };
-}
 
 function QuizRun({ entries, title, onFinish }: { entries: Entry[]; title: string; onFinish: (score: number) => void }) {
   const { review, state } = useStore();
   const focused = useIsFocused();
   const appIsActive = useAppIsActive();
   const canPlayAudio = focused && appIsActive;
+  const voice = useVoiceStatus();
   const [questions] = useState(
     () =>
       shuffle(entries)
         .slice(0, 10)
         .map((e) => {
           const c = state.cards[e.surface];
-          return buildQuestion(e, c ? { jp: c.lineJp, en: c.lineEn } : undefined);
+          return buildQuestion(e, c ? { jp: c.lineJp, en: c.lineEn } : undefined, voice !== 'missing');
         }),
   );
   const cancelSpeech = useRef<(() => void) | undefined>(undefined);
@@ -87,15 +51,15 @@ function QuizRun({ entries, title, onFinish }: { entries: Entry[]; title: string
   if (!q) {
     const score = questions.length ? Math.round((correct / questions.length) * 100) : 0;
     return (
-      <ScrollView contentContainerStyle={[styles.center, { flexGrow: 1 }]}>
+      <ScrollView contentContainerStyle={[READABLE, styles.center, { flexGrow: 1 }]}>
         <Text style={{ fontSize: 56 }}>{score >= 80 ? '🏅' : score >= 50 ? '👍' : '💪'}</Text>
         <Text style={styles.h2}>{correct} / {questions.length} correct</Text>
         <Text style={styles.sub}>{score >= 80 ? 'Great work!' : 'Keep watching and reviewing, you will get there.'}</Text>
         {missed.length > 0 && (
           <View style={[styles.box, { alignSelf: 'stretch', marginTop: 12 }]}>
             <Text style={styles.h3}>Words to go over</Text>
-            {missed.map((m) => (
-              <View key={m.surface} style={styles.missRow}>
+            {missed.map((m, idx) => (
+              <View key={`${m.surface}-${idx}`} style={styles.missRow}>
                 <Text style={styles.missWord}>{m.surface}</Text>
                 <Text style={[styles.sub, { flex: 1 }]} numberOfLines={2}>{m.reading} · {m.meaning}</Text>
               </View>
@@ -123,7 +87,9 @@ function QuizRun({ entries, title, onFinish }: { entries: Entry[]; title: string
       setMissed((m) => [...m, q.entry]);
     }
     if (q.type === 'context' || q.type === 'listen') playWord(q.entry.surface);
-    if (state.cards[q.entry.surface]) review(q.entry.surface, ok ? 'good' : 'again');
+    // Only due words move on their schedule, so a quiz can't mark a just-saved word as learned.
+    const card = state.cards[q.entry.surface];
+    if (card && isDue(card)) review(q.entry.surface, ok ? 'good' : 'again');
   };
 
   const prompt =
@@ -136,7 +102,7 @@ function QuizRun({ entries, title, onFinish }: { entries: Entry[]; title: string
           : 'Which word did you hear?';
 
   return (
-    <ScrollView contentContainerStyle={{ padding: 16 }}>
+    <ScrollView contentContainerStyle={[READABLE, { padding: 16 }]}>
       <View style={styles.rowBetween}>
         <Text style={styles.sub}>{title}</Text>
         <Text style={styles.sub}>{combo >= 3 ? `🔥 ${combo} in a row · ` : ''}{i + 1} / {questions.length}</Text>
@@ -221,12 +187,12 @@ export default function QuizScreen() {
 
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
-      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
+      <ScrollView contentContainerStyle={[READABLE, { padding: 16, paddingBottom: 40 }]}>
         <Text style={styles.h1}>Quiz</Text>
 
         <View style={styles.box}>
           <Text style={styles.h3}>Your saved words</Text>
-          <Text style={styles.sub}>Meaning, reading and listening questions. Answers also update your review schedule.</Text>
+          <Text style={styles.sub}>Meaning, reading and listening questions. Answers to words that are due also update your review schedule.</Text>
           <Pressable
             style={[styles.primary, saved.length < 1 && { opacity: 0.5 }]}
             disabled={saved.length < 1}

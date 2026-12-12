@@ -64,7 +64,7 @@ function Root() {
         <Tab.Screen name="Reels" component={ReelsScreen} options={{ tabBarIcon: icon('play-circle') }} />
         <Tab.Screen name="Words" component={WordsScreen} options={{ tabBarIcon: icon('book'), tabBarBadge: due > 0 ? due : undefined }} />
         <Tab.Screen name="Quiz" component={QuizScreen} options={{ tabBarIcon: icon('school') }} />
-        <Tab.Screen name="Progress" component={StatsScreen} options={{ tabBarIcon: icon('flame') }} />
+        <Tab.Screen name="Stats" component={StatsScreen} options={{ tabBarIcon: icon('flame') }} />
         <Tab.Screen name="Profile" component={ProfileScreen} options={{ tabBarIcon: icon('person-circle') }} />
       </Tab.Navigator>
     </NavigationContainer>
@@ -75,7 +75,8 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <StoreProvider>
-        <StatusBar style="auto" />
+        {/* Mimi is light-only; Scenes and Reels switch to light icons over their dark headers. */}
+        <StatusBar style="dark" />
         <Root />
         <BadgeToast />
       </StoreProvider>

@@ -11,7 +11,7 @@ import { toRomaji } from '../lib/romaji';
 import { speakJapanese } from '../lib/speech';
 import { Card, describeDue, formatGap, Grade, isDue, isMastered, schedule } from '../lib/srs';
 import { useStore } from '../lib/store';
-import { C, LEVEL_COLOR } from '../lib/theme';
+import { C, LEVEL_COLOR, READABLE } from '../lib/theme';
 import { useAppIsActive } from '../lib/useAppIsActive';
 
 function ReviewSession({ queue: initial, onExit }: { queue: string[]; onExit: () => void }) {
@@ -47,8 +47,10 @@ function ReviewSession({ queue: initial, onExit }: { queue: string[]; onExit: ()
     );
   }
 
+  // Practising a word early must not push its schedule out, so only due words are graded.
+  const counts = isDue(card);
   const grade = (g: Grade) => {
-    review(word, g);
+    if (counts) review(word, g);
     setDone((d) => d + 1);
     if (g === 'again') {
       // show a missed word once more at the end of this session
@@ -63,7 +65,7 @@ function ReviewSession({ queue: initial, onExit }: { queue: string[]; onExit: ()
   const clip = CLIPS.find((c) => c.id === card.clipId);
 
   return (
-    <View style={{ flex: 1, padding: 16 }}>
+    <View style={[READABLE, { flex: 1, padding: 16 }]}>
       <View style={styles.rowBetween}>
         <Pressable onPress={onExit} accessibilityLabel="Close review" hitSlop={10}>
           <Ionicons name="close" size={26} color={C.ink} />
@@ -94,6 +96,7 @@ function ReviewSession({ queue: initial, onExit }: { queue: string[]; onExit: ()
           <Ionicons name="volume-high" size={22} color={C.accent} />
         </Pressable>
       </Pressable>
+      {revealed && !counts && <Text style={[styles.sub, { textAlign: 'center', marginTop: 8 }]}>Practice only: this word isn't due, so its review date stays the same.</Text>}
       {revealed && (
         <View style={styles.grades}>
           {([
@@ -102,9 +105,9 @@ function ReviewSession({ queue: initial, onExit }: { queue: string[]; onExit: ()
             ['good', 'Good', C.teal],
             ['easy', 'Easy', '#3D8BFD'],
           ] as [Grade, string, string][]).map(([g, label, color]) => (
-            <Pressable key={g} style={[styles.gradeBtn, { backgroundColor: color }]} onPress={() => grade(g)} accessibilityLabel={`${label}, see it again in ${formatGap(schedule(card, g))}`}>
-              <Text style={styles.primaryText}>{label}</Text>
-              <Text style={styles.gradeGap}>{formatGap(schedule(card, g))}</Text>
+            <Pressable key={g} style={[styles.gradeBtn, { backgroundColor: color }]} onPress={() => grade(g)} accessibilityRole="button" accessibilityLabel={counts ? `${label}, see it again in ${formatGap(schedule(card, g))}` : label}>
+              <Text style={styles.primaryText} numberOfLines={1} adjustsFontSizeToFit>{label}</Text>
+              {counts && <Text style={styles.gradeGap}>{formatGap(schedule(card, g))}</Text>}
             </Pressable>
           ))}
         </View>
@@ -146,7 +149,7 @@ export default function WordsScreen() {
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
       <FlatList
-        contentContainerStyle={{ padding: 16, paddingBottom: 40 }}
+        contentContainerStyle={[READABLE, { padding: 16, paddingBottom: 40 }]}
         data={shown}
         keyboardShouldPersistTaps="handled"
         keyExtractor={(c) => c.word}
@@ -154,9 +157,9 @@ export default function WordsScreen() {
           <View>
             <Text style={styles.h1}>Your words</Text>
             <View style={styles.statsRow}>
-              <View style={styles.stat}><Text style={styles.statNum}>{due.length}</Text><Text style={styles.sub}>To review</Text></View>
-              <View style={styles.stat}><Text style={styles.statNum}>{mastered}</Text><Text style={styles.sub}>Mastered</Text></View>
-              <View style={styles.stat}><Text style={styles.statNum}>{cards.length}</Text><Text style={styles.sub}>Saved</Text></View>
+              <View style={styles.stat}><Text style={styles.statNum}>{due.length}</Text><Text style={styles.statLabel} numberOfLines={1} adjustsFontSizeToFit>To review</Text></View>
+              <View style={styles.stat}><Text style={styles.statNum}>{mastered}</Text><Text style={styles.statLabel} numberOfLines={1} adjustsFontSizeToFit>Mastered</Text></View>
+              <View style={styles.stat}><Text style={styles.statNum}>{cards.length}</Text><Text style={styles.statLabel} numberOfLines={1} adjustsFontSizeToFit>Saved</Text></View>
             </View>
             <Pressable
               style={[styles.primary, due.length === 0 && { opacity: 0.5 }]}
@@ -263,7 +266,8 @@ const styles = StyleSheet.create({
   link: { color: C.accent, fontWeight: '700' },
   rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   statsRow: { flexDirection: 'row', gap: 10, marginBottom: 12 },
-  stat: { flex: 1, backgroundColor: C.card, borderRadius: 16, padding: 14, borderWidth: 1, borderColor: C.line },
+  statLabel: { color: C.sub, fontSize: 13 },
+  stat: { flex: 1, minWidth: 0, backgroundColor: C.card, borderRadius: 16, padding: 12, borderWidth: 1, borderColor: C.line },
   statNum: { fontSize: 26, fontWeight: '800', color: C.ink },
   primary: { backgroundColor: C.accent, padding: 16, borderRadius: 16, alignItems: 'center', marginTop: 8 },
   secondary: { backgroundColor: C.line, padding: 14, borderRadius: 16, alignItems: 'center', marginTop: 8, marginBottom: 12 },

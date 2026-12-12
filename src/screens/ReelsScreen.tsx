@@ -1,5 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useIsFocused } from '@react-navigation/native';
+import { StatusBar } from 'expo-status-bar';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
@@ -20,6 +21,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import YoutubePlayer, { type YoutubeIframeRef } from '../components/YouTubeView';
 import WordSheet from '../components/WordSheet';
 import { hasKanji } from '../data/dictionary';
+import { resolveLookup } from '../lib/lookupInput';
 import { Show, SHOWS, ShowWord, showById } from '../data/officialClips';
 import { parseYouTubeId, Reel, ReelLine, ReelToken, REELS, reelLineAt } from '../data/reels';
 import { toRomaji } from '../lib/romaji';
@@ -37,6 +39,10 @@ const REEL_VIEWABILITY = { itemVisiblePercentThreshold: 60 };
 const MIN_PLAYER_SIZE = 200;
 const PLAYER_LOAD_TIMEOUT = 15000;
 const CAPTION_POLL_MS = 250;
+// Wide enough for tablets, while phones keep a full-width player.
+const MAX_CARD_WIDTH = 720;
+
+
 
 function lineText(l: ReelLine) {
   return l.tokens.map((t) => t.s).join(' ');
@@ -84,7 +90,13 @@ function ReelSubtitle({
 
 function LookupBox({ onLookup }: { onLookup: (word: string) => void }) {
   const [q, setQ] = useState('');
-  const go = () => q.trim() && onLookup(q.trim());
+  const [error, setError] = useState(false);
+  const go = () => {
+    if (!q.trim()) return;
+    const word = resolveLookup(q);
+    setError(!word);
+    if (word) onLookup(word);
+  };
   return (
     <View style={styles.lookup}>
       <Text style={styles.lookupLabel}>Heard a word? Look it up and save it with this video.</Text>
@@ -92,7 +104,10 @@ function LookupBox({ onLookup }: { onLookup: (word: string) => void }) {
         <TextInput
           id="reel-lookup"
           value={q}
-          onChangeText={setQ}
+          onChangeText={(t) => {
+            setQ(t);
+            setError(false);
+          }}
           onSubmitEditing={go}
           placeholder="例: 大丈夫, たべる, arigatou"
           placeholderTextColor="rgba(255,255,255,0.45)"
@@ -104,6 +119,7 @@ function LookupBox({ onLookup }: { onLookup: (word: string) => void }) {
           <Text style={{ color: '#fff', fontWeight: '800' }}>Look up</Text>
         </Pressable>
       </View>
+      {error && <Text style={styles.lookupError}>Type a Japanese word, or its romaji like “arigatou”.</Text>}
     </View>
   );
 }
@@ -304,15 +320,21 @@ function ReelCard({ reel, active, height, onRemove, onNext }: { reel: Reel; acti
   const p = state.profile;
   const [line, setLine] = useState<ReelLine>();
   const [tapped, setTapped] = useState<Tapped | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  useEffect(() => {
+    if (!confirmRemove) return;
+    const timer = setTimeout(() => setConfirmRemove(false), 4000);
+    return () => clearTimeout(timer);
+  }, [confirmRemove]);
   const show = showById(reel.show);
   const openOnYouTube = () => {
     void Linking.openURL(`https://www.youtube.com/watch?v=${reel.videoId}`).catch(() => {});
   };
-  const playerW = Math.min(width, 440) - 24;
+  const playerW = Math.min(width - 24, MAX_CARD_WIDTH);
   const externalPlayer = Platform.OS === 'web' || playerW < MIN_PLAYER_SIZE;
   const aspectHeight = Math.round((playerW * 9) / 16);
   const playerH = externalPlayer ? aspectHeight : Math.max(MIN_PLAYER_SIZE, aspectHeight);
-  const context = (l?: ReelLine) => ({ jp: l ? lineText(l) : reel.title, en: `From “${reel.title}” · ${reel.channel} on YouTube` });
+  const context = (l?: ReelLine) => ({ jp: l ? lineText(l) : reel.title, en: l?.en || `From “${reel.title}” · ${reel.channel} on YouTube` });
   const captionHint = externalPlayer
     ? 'Use CC on YouTube to see available captions.'
     : reel.lines?.length
@@ -320,7 +342,7 @@ function ReelCard({ reel, active, height, onRemove, onNext }: { reel: Reel; acti
       : 'Use CC in the player to see available YouTube captions. You can look up words below.';
 
   return (
-    <View style={[styles.card, { height }]}>
+    <View style={[styles.card, { height, width: Math.min(width, MAX_CARD_WIDTH + 24), alignSelf: 'center' }]}>
       {externalPlayer ? (
         <Thumb videoId={reel.videoId} show={show} title={reel.title} height={playerH} onPress={openOnYouTube} />
       ) : active ? (
@@ -345,8 +367,13 @@ function ReelCard({ reel, active, height, onRemove, onNext }: { reel: Reel; acti
           </Pressable>
         </View>
         {onRemove && (
-          <Pressable onPress={onRemove} style={styles.removeBtn} accessibilityRole="button" accessibilityLabel="Remove video">
-            <Text style={{ color: '#fff' }}>✕</Text>
+          <Pressable
+            onPress={() => (confirmRemove ? onRemove() : setConfirmRemove(true))}
+            style={[styles.removeBtn, confirmRemove && styles.removeConfirm]}
+            accessibilityRole="button"
+            accessibilityLabel={confirmRemove ? 'Tap again to remove this video' : 'Remove video'}
+          >
+            <Text style={{ color: '#fff', fontWeight: '800' }}>{confirmRemove ? 'Remove?' : '✕'}</Text>
           </Pressable>
         )}
       </View>
@@ -384,9 +411,10 @@ function ReelCard({ reel, active, height, onRemove, onNext }: { reel: Reel; acti
         word={tapped?.surface ?? null}
         hint={tapped?.hint}
         saved={!!(tapped && state.cards[tapped.surface])}
+        isSaved={(surface) => Object.hasOwn(state.cards, surface)}
         context={tapped?.context}
-        onSave={(entry) => tapped && saveWord(tapped.surface, `yt:${reel.videoId}`, tapped.context.jp, tapped.context.en, entry)}
-        onRemove={() => tapped && removeWord(tapped.surface)}
+        onSave={(entry) => tapped && saveWord(entry.surface, `yt:${reel.videoId}`, tapped.context.jp, tapped.context.en, entry)}
+        onRemove={(surface) => removeWord(surface)}
         onClose={() => setTapped(null)}
       />
     </View>
@@ -494,6 +522,14 @@ export default function ReelsScreen() {
 
   const playableId = focused && appIsActive && !adding ? activeId : null;
 
+  // Removing your last video must not leave the list on an empty "My videos" filter whose chip is gone.
+  useEffect(() => {
+    if (filter === 'mine' && state.userReels.length === 0 && !adding) {
+      setActiveId(null);
+      setFilter('all');
+    }
+  }, [adding, filter, state.userReels.length]);
+
   const renderItem = useCallback(
     ({ item, index }: { item: Reel & { mine?: boolean }; index: number }) => (
       <ReelCard
@@ -509,7 +545,9 @@ export default function ReelsScreen() {
 
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      {focused && <StatusBar style="light" />}
+      {/* Android draws edge to edge, so the window no longer resizes for the keyboard: pad on both platforms. */}
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'web' ? undefined : 'padding'}>
         <View style={styles.topBar}>
           <Text style={styles.logo}>Reels</Text>
           <Text style={styles.topSub}>Official anime clips</Text>
@@ -617,6 +655,8 @@ const styles = StyleSheet.create({
   badge: { color: '#fff', fontWeight: '800', fontSize: 11, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999, overflow: 'hidden', marginTop: 2 },
   title: { color: '#fff', fontWeight: '800', fontSize: 16 },
   channel: { color: 'rgba(255,255,255,0.65)', fontSize: 13, marginTop: 2 },
+  removeConfirm: { backgroundColor: C.danger, width: 'auto', paddingHorizontal: 10 },
+  lookupError: { color: '#FFB199', fontSize: 12, marginTop: 6 },
   removeBtn: { width: 30, height: 30, borderRadius: 15, backgroundColor: 'rgba(255,255,255,0.15)', alignItems: 'center', justifyContent: 'center' },
   hint: { color: 'rgba(255,255,255,0.55)', fontSize: 13, marginTop: 14 },
   subBox: { backgroundColor: 'rgba(255,255,255,0.08)', borderRadius: 14, padding: 12, marginTop: 12 },

@@ -43,7 +43,7 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
-    "check": "tsc --noEmit && tsx scripts/check-content.ts && tsx scripts/test-logic.ts && tsx scripts/test-reels.ts && tsx scripts/test-backup.ts"
+    "check": "tsc --noEmit && tsx scripts/check-content.ts && tsx scripts/test-logic.ts && tsx scripts/test-reels.ts && tsx scripts/test-backup.ts && tsx scripts/test-fixes.ts"
   },
   "private": true
 }

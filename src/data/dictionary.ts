@@ -370,7 +370,6 @@ d('風の音', 'かぜのおと', 'sound of the wind', 'N4', 'noun');
 d('誰', 'だれ', 'who (誰か = someone)', 'N5', 'pronoun');
 d('歩いている', 'あるいている', 'walking (歩く)', 'N5', 'verb', '歩く');
 d('やっぱり', 'やっぱり', 'after all; as expected', 'N4', 'adverb');
-d('帰ろう', 'かえろう', 'let\'s go home (volitional of 帰る)', 'N5', 'verb', '帰る');
 d('久しぶり', 'ひさしぶり', 'long time no see', 'N4', 'na-adjective');
 d('全然', 'ぜんぜん', '(not) at all', 'N4', 'adverb');
 d('変わってない', 'かわってない', 'haven\'t changed (変わる)', 'N4', 'verb', '変わる');
@@ -536,7 +535,8 @@ d('公表', 'こうひょう', 'public announcement', 'N1', 'noun');
 d('差し控えよう', 'さしひかえよう', 'let\'s hold off (差し控える)', 'N1', 'verb', '差し控える');
 
 export const DICTIONARY: Record<string, Entry> = Object.fromEntries(entries.map((e) => [e.surface, e]));
-export const ALL_ENTRIES = entries;
+// One entry per word: later duplicates would double-count quiz pools.
+export const ALL_ENTRIES = Object.values(DICTIONARY);
 
 // Snapshots of words saved from glossaries and online lookups.
 const EXTRA = new Map<string, Entry>();

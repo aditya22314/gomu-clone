@@ -10,8 +10,10 @@ import { useAppIsActive } from '../lib/useAppIsActive';
 type Props = {
   word: string | null;
   saved: boolean;
+  // When the entry's word differs from the tapped text (a romaji lookup), saved state is checked by the entry's word.
+  isSaved?: (surface: string) => boolean;
   onSave: (entry: Entry) => void;
-  onRemove: () => void;
+  onRemove: (surface: string) => void;
   onClose: () => void;
   context?: { jp: string; en: string };
   // reading / dictionary form / part of speech from the subtitle tokenizer, for words not in the built-in dictionary
@@ -19,7 +21,7 @@ type Props = {
   hint?: { reading?: string; base?: string; pos?: string; meaning?: string; level?: Entry['level'] };
 };
 
-export default function WordSheet({ word, saved, onSave, onRemove, onClose, context, hint }: Props) {
+export default function WordSheet({ word, saved, isSaved, onSave, onRemove, onClose, context, hint }: Props) {
   const [online, setOnline] = useState<{ key: string; entry: Entry | null } | null>(null);
   const pronunciation = useRef<(() => void) | null>(null);
   const appIsActive = useAppIsActive();
@@ -103,8 +105,8 @@ export default function WordSheet({ word, saved, onSave, onRemove, onClose, cont
             </View>
           )}
           <View style={styles.actions}>
-            {saved ? (
-              <Pressable style={[styles.btn, styles.btnGhost]} onPress={onRemove} accessibilityRole="button">
+            {(isSaved ? isSaved(e.surface) : saved) ? (
+              <Pressable style={[styles.btn, styles.btnGhost]} onPress={() => onRemove(e.surface)} accessibilityRole="button">
                 <Text style={[styles.btnText, { color: C.ink }]}>✓ Saved · Remove</Text>
               </Pressable>
             ) : (

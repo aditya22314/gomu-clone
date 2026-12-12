@@ -1,11 +1,11 @@
 import React, { useRef, useState } from 'react';
-import { Alert, Linking, Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Pill, Stepper, Toggle } from '../components/Choice';
 import { LEVELS } from '../data/dictionary';
 import { cancelDailyReminder, scheduleDailyReminder } from '../lib/notifications';
 import { useStore } from '../lib/store';
-import { C, LEVEL_COLOR } from '../lib/theme';
+import { C, LEVEL_COLOR, READABLE } from '../lib/theme';
 
 export function formatTime(h: number, m: number) {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
@@ -29,6 +29,9 @@ export default function ProfileScreen() {
 
   const doExport = async () => {
     const data = exportData();
+    // The backup text replaces the restore box, so close it rather than point at hidden text.
+    setRestoring(false);
+    setPasted('');
     if (Platform.OS === 'web') {
       setBackupText(data);
       try {
@@ -119,7 +122,9 @@ export default function ProfileScreen() {
 
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
-      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 48 }}>
+      {/* Keeps the restore box above the keyboard (Android draws edge to edge, so the window doesn't resize). */}
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'web' ? undefined : 'padding'}>
+      <ScrollView contentContainerStyle={[READABLE, { padding: 16, paddingBottom: 48 }]} keyboardShouldPersistTaps="handled">
         <Text style={styles.h1}>Profile</Text>
 
         <View style={styles.box}>
@@ -245,6 +250,7 @@ export default function ProfileScreen() {
           {!!deleteNote && <Text accessibilityLiveRegion="polite" style={[styles.sub, { marginTop: 8, color: C.danger }]}>{deleteNote}</Text>}
         </View>
       </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }

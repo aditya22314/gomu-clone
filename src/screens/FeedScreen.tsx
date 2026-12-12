@@ -1,7 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useIsFocused } from '@react-navigation/native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, Pressable, ScrollView, StyleSheet, Text, View, ListViewToken as ViewToken } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
+import { FlatList, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View, ListViewToken as ViewToken } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import SceneArt from '../components/SceneArt';
 import Subtitle from '../components/Subtitle';
@@ -9,13 +10,43 @@ import WordSheet from '../components/WordSheet';
 import { CATEGORIES, Category, Clip, CLIPS } from '../data/clips';
 import { LEVELS } from '../data/dictionary';
 import { success } from '../lib/haptics';
-import { speakJapanese } from '../lib/speech';
+import { recheckJapaneseVoice, speakJapanese, useVoiceStatus } from '../lib/speech';
 import { useAppIsActive } from '../lib/useAppIsActive';
 import { useStore } from '../lib/store';
 import { C, LEVEL_COLOR } from '../lib/theme';
 
 type Filter = 'mine' | 'all' | Category;
 const SCENE_VIEWABILITY = { itemVisiblePercentThreshold: 60 };
+// Below this card height (small phones, large text) the scene art shrinks and the gesture hint is hidden.
+const COMPACT_HEIGHT = 560;
+
+function openVoiceSettings() {
+  const fallback = () => Linking.openSettings().catch(() => {});
+  if (Platform.OS === 'android') Linking.sendIntent('com.android.settings.TTS_SETTINGS').catch(fallback);
+  else void fallback();
+}
+
+// Shown when the phone can't speak Japanese: lines still play silently at reading pace.
+function NoVoiceBanner() {
+  const status = useVoiceStatus();
+  if (status !== 'missing' || Platform.OS === 'web') return null;
+  return (
+    <View style={styles.voiceBanner} accessibilityRole="alert">
+      <Text style={styles.voiceTitle}>No Japanese voice on this phone</Text>
+      <Text style={styles.voiceText}>
+        Scenes play silently for now. Install a Japanese voice in your text-to-speech settings, then tap Check again.
+      </Text>
+      <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}>
+        <Pressable style={styles.voiceBtn} accessibilityRole="button" onPress={openVoiceSettings}>
+          <Text style={styles.voiceBtnText}>Open settings</Text>
+        </Pressable>
+        <Pressable style={styles.voiceBtn} accessibilityRole="button" onPress={recheckJapaneseVoice}>
+          <Text style={styles.voiceBtnText}>Check again</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
 
 function ClipCard({ clip, selected, visible, height }: { clip: Clip; selected: boolean; visible: boolean; height: number }) {
   const { state, saveWord, removeWord, addWatchSeconds, markClipWatched, updateProfile } = useStore();
@@ -108,7 +139,7 @@ function ClipCard({ clip, selected, visible, height }: { clip: Clip; selected: b
 
   return (
     <View style={[styles.card, { height, backgroundColor: clip.color }]}>
-      <View style={styles.sceneArea}>
+      <View style={[styles.sceneArea, height < COMPACT_HEIGHT && { minHeight: 110 }]}>
         <SceneArt
           backdrop={clip.backdrop}
           cast={clip.cast}
@@ -181,7 +212,9 @@ function ClipCard({ clip, selected, visible, height }: { clip: Clip; selected: b
           <Text style={[styles.ctrlText, p.slowAudio && { color: C.ink }]}>0.7×</Text>
         </Pressable>
       </View>
-      <Text style={styles.hint}>Tap a word to look it up · long-press a line to replay it · swipe up for the next scene</Text>
+      {height >= COMPACT_HEIGHT && (
+        <Text style={styles.hint}>Tap a word to look it up · long-press a line to replay it · swipe up for the next scene</Text>
+      )}
 
       <WordSheet
         word={word?.surface ?? null}
@@ -251,6 +284,7 @@ export default function FeedScreen() {
 
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
+      {focused && <StatusBar style="light" />}
       <View style={styles.topBar}>
         <Text style={styles.logo}>mimi<Text style={{ color: C.accentOnDark }}>耳</Text></Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingRight: 12 }}>
@@ -270,6 +304,7 @@ export default function FeedScreen() {
           ))}
         </ScrollView>
       </View>
+      <NoVoiceBanner />
       <View style={{ flex: 1 }} onLayout={(e) => setHeight(e.nativeEvent.layout.height)}>
         {height > 0 && (
           <FlatList
@@ -318,5 +353,10 @@ const styles = StyleSheet.create({
   dotOn: { backgroundColor: '#fff' },
   seen: { flexDirection: 'row', alignItems: 'center', gap: 3 },
   seenText: { color: '#7CE0C3', fontSize: 11, fontWeight: '700' },
+  voiceBanner: { marginHorizontal: 12, marginBottom: 6, padding: 10, borderRadius: 12, backgroundColor: '#3A2A12' },
+  voiceTitle: { color: '#FFD58A', fontWeight: '800', fontSize: 13 },
+  voiceText: { color: '#fff', fontSize: 12, marginTop: 2 },
+  voiceBtn: { backgroundColor: 'rgba(255,255,255,0.16)', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 },
+  voiceBtnText: { color: '#fff', fontWeight: '800', fontSize: 12 },
   hint: { color: '#fff', backgroundColor: 'rgba(0,0,0,0.65)', fontSize: 11, textAlign: 'center', marginTop: 8, borderRadius: 6, overflow: 'hidden', padding: 4 },
 });

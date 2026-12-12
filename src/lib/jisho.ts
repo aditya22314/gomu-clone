@@ -12,6 +12,7 @@ type JishoResult = {
 };
 
 const pending = new Map<string, Promise<Entry | null>>();
+export const JAPANESE = /[ぁ-んァ-ヶー一-龯々]/;
 
 function levelFrom(tags: string[]): Level | 'Other' {
   const levels = tags.map((t) => t.replace('jlpt-', '').toUpperCase()).filter((t) => /^N[1-5]$/.test(t)) as Level[];
@@ -36,8 +37,11 @@ export function lookupOnline(surface: string, hint?: { reading?: string; base?: 
       if (!hit) return null;
       const jp = hit.japanese[0] ?? {};
       const sense = hit.senses[0];
+      // A romaji search ("arigatou") is saved under the Japanese word, not the letters typed.
+      const japanese = JAPANESE.test(surface) ? surface : jp.word ?? jp.reading;
+      if (!japanese) return null;
       return {
-        surface,
+        surface: japanese,
         reading: toHiragana(hint?.reading ?? jp.reading ?? surface),
         meaning: hit.senses
           .slice(0, 2)
@@ -45,7 +49,7 @@ export function lookupOnline(surface: string, hint?: { reading?: string; base?: 
           .join(' / '),
         level: levelFrom(hit.jlpt),
         pos: (hint?.pos ?? sense?.parts_of_speech?.[0] ?? 'word').toLowerCase(),
-        base: query !== surface ? query : undefined,
+        base: query !== surface && JAPANESE.test(query) ? query : undefined,
       };
     })
     .catch(() => null)

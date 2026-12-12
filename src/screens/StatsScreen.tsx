@@ -5,7 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Level, LEVELS, lookup } from '../data/dictionary';
 import { isMastered } from '../lib/srs';
 import { ACHIEVEMENTS, computeStreak, DayStats, dayKey, useStore } from '../lib/store';
-import { C, LEVEL_COLOR } from '../lib/theme';
+import { C, LEVEL_COLOR, READABLE } from '../lib/theme';
 
 const DOW = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -80,7 +80,7 @@ export default function StatsScreen() {
 
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
-      <ScrollView tabIndex={Platform.OS === 'web' ? (focused ? 0 : -1) : undefined} contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
+      <ScrollView tabIndex={Platform.OS === 'web' ? (focused ? 0 : -1) : undefined} contentContainerStyle={[READABLE, { padding: 16, paddingBottom: 40 }]}>
         <Text style={styles.h1}>Progress</Text>
 
         <View style={styles.row}>
